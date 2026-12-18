@@ -52,20 +52,31 @@ def snippet_chunks(hits: list[SearchHit]) -> list[Chunk]:
                   flags=["snippet"]) for i, h in enumerate(hits) if h.snippet]
 
 
-async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sources: int, seen: set[str] | None = None,
-                          budget=None, render: str | None = None, freshness: bool = False,
+async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sources: int,
+                          shared: dict | None = None, budget=None, render: str | None = None, freshness: bool = False,
                           rank_query: str | None = None) -> tuple[list[Chunk], list[FetchResult]]:
-    """Fetch the best hits (skipping seen URLs), chunk, and return all chunks + fetch results."""
-    seen = seen if seen is not None else set()
+    """Fetch the best hits, chunk, and return chunks + fetch results.
+
+    `shared` (url -> asyncio.Task[FetchResult]) lets parallel workers reuse pages another worker already fetched or is
+    fetching; only genuinely new fetches spend the page budget."""
     ranked = rank_hits(rank_query or question, hits, top_n=max(max_sources * 3, 10), freshness=freshness)
-    want = [h for h in ranked if h.url not in seen][: math.ceil(max_sources * 1.5)]
-    if budget is not None:
-        want = want[: max(0, budget.pages_left)]
+    want = ranked[: math.ceil(max_sources * 1.5)]
+    tasks: list[asyncio.Task] = []
+    new = 0
     for h in want:
-        seen.add(h.url)
-    results = await deps.fetcher.fetch_many([h.url for h in want], render=render) if want else []
+        if shared is not None and h.url in shared:
+            tasks.append(shared[h.url])
+            continue
+        if budget is not None and budget.pages_left - new <= 0:
+            continue
+        task = asyncio.ensure_future(deps.fetcher.fetch(h.url, render=render))
+        new += 1
+        tasks.append(task)
+        if shared is not None:
+            shared[h.url] = task
     if budget is not None:
-        budget.spend_page(len(results))
+        budget.spend_page(new)
+    results = list(await asyncio.gather(*tasks)) if tasks else []
     s = deps.settings.rank
     chunks: list[Chunk] = []
     ok_docs = [r for r in results if r.ok][:max_sources + 2]

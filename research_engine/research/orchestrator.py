@@ -1,0 +1,125 @@
+"""Deep research: plan -> parallel sub-question workers -> reflect on gaps -> loop -> write report -> verify citations."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+from ..budget import Budget
+from ..llm.client import ChatMessage, complete_json
+from ..llm.router import LLMUnavailable
+from ..models import Answer
+from . import prompts
+from .planner import EFFORT, SubQ, classify_effort, plan
+from .quick import _evidence_budget, finalize, rank
+from .worker import Findings, RunContext, research_subquestion
+from .writer import write_answer
+
+
+def _findings_text(findings: list[Findings], url_num: dict[str, int] | None = None, limit_chars: int = 7000) -> str:
+    lines = []
+    for f in findings:
+        lines.append(f"## {f.subq.question} ({'answered' if f.answered else 'partial'})")
+        for n in f.notes:
+            refs = "".join(f"[{url_num[u]}]" for u in n.urls if url_num and u in url_num) if url_num else ""
+            lines.append(f"- {n.claim} {refs}".rstrip())
+        if f.missing:
+            lines.append(f"  missing: {'; '.join(f.missing)}")
+    text = "\n".join(lines)
+    return text[:limit_chars]
+
+
+async def deep_research(question: str, *, deps, depth: str = "auto", focus: str = "web", max_pages: int | None = None,
+                        max_seconds: float | None = None, time_range: str | None = None, emit=None,
+                        cancel: asyncio.Event | None = None) -> Answer:
+    started = time.monotonic()
+    emit = emit or (lambda *a, **k: None)
+    effort = classify_effort(question) if depth in ("auto", "", None) else depth
+    if effort not in EFFORT:
+        effort = "standard"
+    cfg = EFFORT[effort]
+    cap = deps.settings.research.max_pages_cap
+    budget = Budget(max_seconds=max_seconds or cfg["seconds"], max_pages=min(cap, max_pages or cfg["pages"]),
+                    max_llm_calls=cfg["llm"])
+    warnings: list[str] = []
+    writer = await deps.llm.get("writer")  # fail fast with LLMUnavailable
+    try:
+        planner = await deps.llm.get("planner")
+    except LLMUnavailable:
+        planner = None
+    emit("plan", f"planning ({effort})", {"effort": effort})
+    budget.spend_llm()
+    the_plan = await plan(question, effort, planner)
+    if focus != "web":
+        for s in the_plan.sub_questions:
+            s.focus = focus
+    emit("plan", f"{len(the_plan.sub_questions)} sub-questions",
+         {"sub_questions": [s.question for s in the_plan.sub_questions], "outline": the_plan.outline,
+          "time_sensitive": the_plan.time_sensitive})
+    run = RunContext(question=question, deps=deps, budget=budget, emit=emit, time_sensitive=the_plan.time_sensitive,
+                     rounds=cfg["rounds"], time_range=time_range,
+                     pages_per_subq=max(4, min(10, budget.max_pages // max(1, len(the_plan.sub_questions) * cfg["rounds"]))))
+    sem = asyncio.Semaphore(deps.settings.research.parallel_workers)
+
+    async def run_one(sq: SubQ) -> Findings:
+        async with sem:
+            if cancel and cancel.is_set():
+                return Findings(subq=sq)
+            return await research_subquestion(sq, run)
+
+    findings: list[Findings] = []
+    pending = list(the_plan.sub_questions)
+    supervisor_round = 0
+    while pending:
+        if cancel and cancel.is_set():
+            raise asyncio.CancelledError()
+        findings.extend(await asyncio.gather(*(run_one(s) for s in pending)))
+        pending = []
+        supervisor_round += 1
+        if effort == "quick" or supervisor_round >= cfg["rounds"] or budget.exhausted or budget.remaining_fraction < 0.3:
+            break
+        try:
+            reflector = await deps.llm.get("planner")
+            budget.spend_llm()
+            data = await complete_json(reflector, [ChatMessage("user", prompts.reflect_prompt(
+                question, _findings_text(findings), 2))], prompts.REFLECT_SCHEMA, max_tokens=500)
+        except Exception:
+            break
+        if not isinstance(data, dict) or data.get("complete"):
+            emit("reflect", "findings judged complete")
+            break
+        for g in (data.get("gaps") or [])[:2]:
+            if isinstance(g, dict) and str(g.get("question", "")).strip():
+                qs = [str(q) for q in (g.get("queries") or []) if str(q).strip()][:2] or [str(g["question"])]
+                pending.append(SubQ(str(g["question"]).strip(), qs, focus))
+        emit("reflect", f"{len(pending)} gap(s) to research", {"gaps": [p.question for p in pending]})
+    if budget.exhausted:
+        warnings.append("budget_exhausted")
+        emit("budget", "budget exhausted - writing with the evidence gathered so far (beast mode)", budget.as_dict())
+    all_chunks = [c for f in findings for c in f.chunks]
+    top = await asyncio.to_thread(rank, deps, question, all_chunks, deps.settings.research.writer_chunks)
+    # make sure every sub-question contributes evidence to the writer
+    have = {c.id for c in top}
+    for f in findings:
+        for c in f.chunks[:2]:
+            if c.id not in have:
+                top.append(c)
+                have.add(c.id)
+    emit("write", f"writing report from {len(top)} evidence chunks and {sum(len(f.notes) for f in findings)} notes")
+    from .writer import number_sources
+
+    sources, _ = number_sources(top)
+    url_num = {s.url: s.n for s in sources}
+    notes = _findings_text(findings, url_num, limit_chars=5000)
+    style = "report" if effort != "quick" else "answer"
+    text, sources = await write_answer(question, top, writer, notes=notes, style=style, outline=the_plan.outline,
+                                       max_evidence_tokens=_evidence_budget(deps), max_tokens=2400 if style == "report" else 1200)
+    emit("verify", "verifying citations")
+    stats = {"mode": "deep", "effort": effort, "sub_questions": [f.subq.question for f in findings],
+             "queries": sum(len(f.queries_run) for f in findings), "pages_fetched": budget.pages,
+             "unique_domains": len({s.url.split('/')[2] for s in sources if '//' in s.url}),
+             "llm_calls": budget.llm_calls, "elapsed_s": round(time.monotonic() - started, 1), "llm": writer.name,
+             "budget": budget.as_dict()}
+    answer = await finalize(question, text, sources, top, deps, mode="deep", stats=stats, warnings=warnings)
+    emit("done", "research complete", {"sources": len(answer.sources)})
+    return answer
