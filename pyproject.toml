@@ -49,6 +49,7 @@ markers = [
   "eval: evaluation runs",
 ]
 addopts = "-m 'not live and not eval' -p no:cacheprovider"
+filterwarnings = ["ignore::DeprecationWarning", "ignore:.*SOCKS.*", "ignore::UserWarning:curl_cffi"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

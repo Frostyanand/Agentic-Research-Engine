@@ -1,0 +1,148 @@
+"""Fast paths: build_context (no LLM, evidence pack) and quick_answer (one search round + cited answer)."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import re
+import time
+
+from ..llm.client import ChatMessage
+from ..llm.router import LLMUnavailable
+from ..models import Answer, Chunk, ContextPack, FetchResult, SearchHit
+from ..rank.chunker import chunk_document
+from ..rank.hybrid import rank_chunks
+from ..rank.urls import rank_hits
+from ..search.router import rrf_merge
+from ..textutil import tokenize
+from . import prompts
+from .citations import renumber, verify_citations
+from .writer import number_sources, write_answer
+
+TIME_CUE = re.compile(r"\b(latest|newest|current(ly)?|today|now|recent(ly)?|this (week|month|year)|upcoming|"
+                      r"20[2-3]\d|price|prices|news|release[sd]?|version|score|standings|ceo|president|weather)\b", re.I)
+
+
+def is_time_sensitive(question: str) -> bool:
+    return bool(TIME_CUE.search(question))
+
+
+def query_variants(question: str) -> list[str]:
+    q = question.strip().rstrip("?")
+    out = [q]
+    keywords = " ".join(tokenize(q))
+    if keywords and keywords.lower() != q.lower() and len(keywords.split()) >= 2:
+        out.append(keywords)
+    if is_time_sensitive(q) and not re.search(r"20[2-3]\d", q):
+        out.append(f"{keywords or q} {prompts.today()[:4]}")
+    return out[:3]
+
+
+async def search_many(deps, queries: list[str], *, focus: str, time_range: str | None, max_results: int = 10):
+    resps = await asyncio.gather(*(deps.search.search(q, max_results=max_results, focus=focus, time_range=time_range)
+                                   for q in queries))
+    errors = {}
+    for r in resps:
+        errors.update(r.errors)
+    return rrf_merge([r.hits for r in resps]), errors, resps
+
+
+def snippet_chunks(hits: list[SearchHit]) -> list[Chunk]:
+    return [Chunk(id=f"snip-{i}", url=h.url, title=h.title, text=f"{h.title}. {h.snippet}", published=h.published,
+                  flags=["snippet"]) for i, h in enumerate(hits) if h.snippet]
+
+
+async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sources: int, seen: set[str] | None = None,
+                          budget=None, render: str | None = None, freshness: bool = False,
+                          rank_query: str | None = None) -> tuple[list[Chunk], list[FetchResult]]:
+    """Fetch the best hits (skipping seen URLs), chunk, and return all chunks + fetch results."""
+    seen = seen if seen is not None else set()
+    ranked = rank_hits(rank_query or question, hits, top_n=max(max_sources * 3, 10), freshness=freshness)
+    want = [h for h in ranked if h.url not in seen][: math.ceil(max_sources * 1.5)]
+    if budget is not None:
+        want = want[: max(0, budget.pages_left)]
+    for h in want:
+        seen.add(h.url)
+    results = await deps.fetcher.fetch_many([h.url for h in want], render=render) if want else []
+    if budget is not None:
+        budget.spend_page(len(results))
+    s = deps.settings.rank
+    chunks: list[Chunk] = []
+    ok_docs = [r for r in results if r.ok][:max_sources + 2]
+    for r in ok_docs:
+        chunks.extend(chunk_document(r, s.chunk_tokens, s.chunk_overlap))
+    hit_by_url = {h.url: h for h in want}
+    for c in chunks:  # carry search-result dates when the page had none
+        if not c.published and c.url in hit_by_url:
+            c.published = hit_by_url[c.url].published
+    fetched_urls = {r.url for r in ok_docs} | {r.final_url for r in ok_docs}
+    chunks.extend(c for c in snippet_chunks(want) if c.url not in fetched_urls)
+    return chunks, results
+
+
+def rank(deps, query: str, chunks: list[Chunk], top_k: int) -> list[Chunk]:
+    s = deps.settings.rank
+    return rank_chunks(query, chunks, top_k=top_k, max_per_domain=s.max_per_domain, mmr_lambda=s.mmr_lambda,
+                       embedder=deps.embedder, reranker=deps.reranker)
+
+
+async def build_context(question: str, *, deps, focus: str = "web", time_range: str | None = None,
+                        max_sources: int = 8, max_chunks: int = 12, render: str | None = None) -> ContextPack:
+    started = time.monotonic()
+    queries = query_variants(question)
+    hits, errors, _ = await search_many(deps, queries, focus=focus, time_range=time_range)
+    chunks, results = await gather_evidence(deps, question, hits, max_sources=max_sources, render=render,
+                                            freshness=is_time_sensitive(question))
+    top = await asyncio.to_thread(rank, deps, question, chunks, max_chunks)
+    sources, _ = number_sources(top)
+    stats = {"queries": len(queries), "hits": len(hits), "pages_fetched": len(results),
+             "pages_ok": sum(r.ok for r in results), "chunks_considered": len(chunks), "chunks": len(top),
+             "elapsed_s": round(time.monotonic() - started, 2),
+             "fetch_errors": {r.url: r.error for r in results if not r.ok}}
+    return ContextPack(question=question, queries=queries, chunks=top, sources=sources, stats=stats, errors=errors)
+
+
+async def standalone_question(question: str, messages: list[dict] | None, llm) -> str:
+    if not messages:
+        return question
+    history = "\n".join(f"{m.get('role', 'user')}: {str(m.get('content', ''))[:600]}" for m in messages[-8:])
+    try:
+        text = await llm.complete([ChatMessage("user", prompts.rewrite_messages(history, question))], max_tokens=120,
+                                  temperature=0.0)
+        text = text.strip().strip('"').splitlines()[0] if text.strip() else ""
+        return text if 5 < len(text) < 400 else question
+    except Exception:
+        return question
+
+
+async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str, stats: dict,
+                   warnings: list[str] | None = None) -> Answer:
+    text, sources = renumber(text, sources)
+    try:
+        verifier = await deps.llm.get("verifier")
+    except LLMUnavailable:
+        verifier = None
+    text, report = await verify_citations(text, sources, chunks, verifier, deps.embedder)
+    warnings = list(warnings or [])
+    if not sources:
+        warnings.append("no_citations")
+    if report.get("unsupported"):
+        warnings.append(f"{report['unsupported']} claim(s) failed citation verification and were marked unverified")
+    return Answer(question=question, answer=text, sources=sources, mode=mode, stats=stats, citation_report=report,
+                  warnings=warnings)
+
+
+async def quick_answer(question: str, *, deps, messages: list[dict] | None = None, focus: str = "web",
+                       time_range: str | None = None, max_sources: int = 6) -> Answer:
+    started = time.monotonic()
+    writer = await deps.llm.get("writer")  # raises LLMUnavailable early, before spending on search
+    q = await standalone_question(question, messages, writer)
+    pack = await build_context(q, deps=deps, focus=focus, time_range=time_range, max_sources=max_sources, max_chunks=12)
+    text, sources = await write_answer(q, pack.chunks, writer, max_evidence_tokens=_evidence_budget(deps))
+    stats = dict(pack.stats, mode="quick", elapsed_s=round(time.monotonic() - started, 2), llm=writer.name,
+                 rewritten_question=q if q != question else None)
+    return await finalize(question, text, sources, pack.chunks, deps, mode="quick", stats=stats)
+
+
+def _evidence_budget(deps) -> int:
+    return int(min(12000, deps.settings.llm.local_num_ctx * 0.55))

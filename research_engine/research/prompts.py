@@ -1,0 +1,89 @@
+"""Prompt templates. Kept short and explicit so 7-14B local models follow them."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from ..safety import UNTRUSTED_RULE
+
+
+def today() -> str:
+    return dt.date.today().isoformat()
+
+
+CITE_RULES = (
+    "Citation rules: put the number of the supporting source in square brackets right after each factual sentence, "
+    "e.g. 'The mirror is 11.3 m wide [2].' Use only source numbers that exist. Cite several like [1][3] when needed. "
+    "Never invent facts, numbers, dates, names or URLs that are not in the sources. If the sources do not contain the "
+    "answer, say clearly what could not be found. Prefer the most recent sources when facts changed over time, and "
+    "mention dates when they matter."
+)
+
+
+def writer_system() -> str:
+    return (f"You are a meticulous research assistant. Today's date is {today()}. Answer using ONLY the numbered "
+            f"sources provided. {UNTRUSTED_RULE} {CITE_RULES}")
+
+
+def writer_user(question: str, sources_block: str, notes: str = "", style: str = "answer", outline: list[str] | None = None) -> str:
+    if style == "report":
+        shape = ("Write a well-structured research report in markdown: a 2-4 sentence executive summary first, then "
+                 "sections with headings" + (f" roughly following this outline: {'; '.join(outline)}" if outline else "") +
+                 ", then a short 'Open questions' section for anything unresolved. Be thorough but do not pad.")
+    else:
+        shape = ("Write a direct, complete answer in markdown. Lead with the answer in the first sentence, then the "
+                 "key supporting details. Use bullet points or a small table when it helps. Usually 80-300 words.")
+    notes_part = f"\n\nResearch notes from earlier steps (each claim lists its source numbers):\n{notes}" if notes else ""
+    return f"Question: {question}\n\n{sources_block}{notes_part}\n\n{shape}\n{CITE_RULES}"
+
+
+def rewrite_messages(history: str, question: str) -> str:
+    return ("Rewrite the user's last message into one standalone web-search question that keeps every entity and "
+            f"constraint from the conversation. Reply with the question only.\n\nConversation:\n{history}\n\n"
+            f"Last message: {question}")
+
+
+PLAN_SCHEMA = ('{"sub_questions": [{"question": str, "queries": [str, str], "focus": "web|news|academic|code|discussion"}], '
+               '"outline": [str], "time_sensitive": bool}')
+
+
+def planner_prompt(question: str, n_sub: int) -> str:
+    return (f"Today's date is {today()}. You plan web research for the question below.\n"
+            f"Break it into at most {n_sub} distinct, non-overlapping sub-questions that together fully answer it. "
+            "Cover different perspectives (facts and definitions, current state and latest developments, comparisons and "
+            "trade-offs, numbers, expert or critical views) where relevant. For each sub-question give 2-3 concise web "
+            "search queries (keywords, not sentences; include the current year for anything time-sensitive) and a "
+            "focus. Also give a short report outline (3-6 section titles) and whether the question depends on recent "
+            f"information.\nReturn ONLY JSON: {PLAN_SCHEMA}\n\nQuestion: {question}")
+
+
+NOTES_SCHEMA = ('{"notes": [{"claim": str, "sources": [int]}], "answered": bool, "missing": [str], '
+                '"followup_queries": [str]}')
+
+
+def notes_prompt(subq: str, main_q: str, sources_block: str) -> str:
+    return (f"Today's date is {today()}. Overall research question: {main_q}\nYour sub-question: {subq}\n\n"
+            f"{sources_block}\n\n{UNTRUSTED_RULE}\nExtract the facts from the sources that help answer the sub-question. "
+            "Each note is one specific, self-contained claim (keep numbers, dates, names) with the source numbers that "
+            "state it. Up to 12 notes, most important first. Then say whether the sub-question is now answered; if not, "
+            "list what is missing and give up to 3 new search queries that would find it.\n"
+            f"Return ONLY JSON: {NOTES_SCHEMA}")
+
+
+REFLECT_SCHEMA = '{"complete": bool, "gaps": [{"question": str, "queries": [str]}]}'
+
+
+def reflect_prompt(question: str, findings: str, max_gaps: int) -> str:
+    return (f"Today's date is {today()}. Research question: {question}\n\nFindings so far:\n{findings}\n\n"
+            "Judge whether these findings are enough to answer the question thoroughly and accurately. If important "
+            f"aspects are missing or sources conflict, describe up to {max_gaps} gap sub-questions with 1-2 search "
+            f"queries each. Return ONLY JSON: {REFLECT_SCHEMA}")
+
+
+JUDGE_SCHEMA = '{"verdicts": [{"id": int, "supported": bool}]}'
+
+
+def judge_prompt(items: str) -> str:
+    return ("For each numbered claim, decide whether the quoted evidence supports it (the claim may paraphrase; "
+            "it is NOT supported if it adds facts, numbers or names absent from the evidence or contradicts it).\n\n"
+            f"{items}\n\nReturn ONLY JSON: {JUDGE_SCHEMA}")

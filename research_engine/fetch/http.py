@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from charset_normalizer import from_bytes
 from curl_cffi.requests import AsyncSession
 
-warnings.filterwarnings("ignore", message=".*Proactor event loop.*")
+warnings.filterwarnings("ignore", module="curl_cffi")
 _META_CHARSET = re.compile(rb'<meta[^>]+charset=["\']?([A-Za-z0-9_\-]+)', re.I)
 _HEADER_CHARSET = re.compile(r"charset=([A-Za-z0-9_\-]+)", re.I)
 
