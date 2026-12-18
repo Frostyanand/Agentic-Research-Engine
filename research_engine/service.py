@@ -1,0 +1,199 @@
+"""FastAPI service: search / fetch / crawl / context / answer / research jobs (SSE) on 127.0.0.1:11470."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import signal
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
+
+from . import __version__
+from .crawl import crawl
+from .deps import Deps
+from .jobs import JobManager
+from .llm.router import LLMUnavailable
+from .research.orchestrator import deep_research
+from .research.quick import build_context, quick_answer
+
+log = logging.getLogger("research_engine")
+Focus = Literal["web", "news", "academic", "code", "discussion", "wiki"]
+TimeRange = Literal["day", "week", "month", "year"] | None
+
+
+class SearchReq(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    max_results: int = Field(10, ge=1, le=50)
+    focus: Focus = "web"
+    time_range: TimeRange = None
+    providers: list[str] | None = None
+
+
+class FetchReq(BaseModel):
+    url: str = Field(pattern=r"^https?://")
+    render: Literal["auto", "never", "always"] = "auto"
+    max_chars: int = Field(60000, ge=500, le=500000)
+
+
+class CrawlReq(BaseModel):
+    url: str = Field(pattern=r"^https?://")
+    max_pages: int = Field(20, ge=1, le=200)
+    max_depth: int = Field(2, ge=0, le=5)
+    same_domain: bool = True
+    include: list[str] | None = None
+    query: str | None = None
+    max_chars: int = Field(20000, ge=500, le=200000)
+
+
+class ContextReq(BaseModel):
+    question: str = Field(min_length=2, max_length=2000)
+    focus: Focus = "web"
+    time_range: TimeRange = None
+    max_sources: int = Field(8, ge=1, le=30)
+    max_chunks: int = Field(12, ge=1, le=60)
+
+
+class AnswerReq(BaseModel):
+    question: str = Field(min_length=2, max_length=2000)
+    messages: list[dict] | None = None
+    focus: Focus = "web"
+    time_range: TimeRange = None
+    max_sources: int = Field(6, ge=1, le=20)
+
+
+class ResearchReq(BaseModel):
+    question: str = Field(min_length=2, max_length=4000)
+    depth: Literal["auto", "quick", "standard", "deep"] = "auto"
+    focus: Focus = "web"
+    time_range: TimeRange = None
+    max_pages: int | None = Field(None, ge=1, le=300)
+    max_seconds: float | None = Field(None, ge=10, le=3600)
+    wait: bool = False
+    wait_seconds: float = Field(600, ge=1, le=3600)
+
+
+def create_app(deps: Deps | None = None) -> FastAPI:
+    state: dict = {}
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        d = deps or Deps.create()
+        state["deps"] = d
+        state["jobs"] = JobManager(d.cache, d.settings.service.max_concurrent_jobs)
+        yield
+        await state["jobs"].shutdown()
+        if deps is None:
+            await d.close()
+
+    app = FastAPI(title="Jarvis Research Engine", version=__version__, lifespan=lifespan)
+
+    def D() -> Deps:
+        return state["deps"]
+
+    @app.get("/health")
+    async def health():
+        d = D()
+        try:
+            llm = await asyncio.wait_for(d.llm.status(), 40)
+        except Exception:
+            llm = {}
+        return {"ok": True, "version": __version__, "llm": llm,
+                "providers": [n for n, ok in d.search.status().items() if ok],
+                "browser": d.fetcher.browser.state, "cache": d.cache.stats(),
+                "ranking": {"embedder": bool(d.embedder and d.embedder.enabled),
+                            "reranker": bool(d.reranker and d.reranker.enabled)}}
+
+    @app.post("/v1/search")
+    async def search(req: SearchReq):
+        return await D().search.search(req.query, max_results=req.max_results, focus=req.focus,
+                                       time_range=req.time_range, providers=req.providers)
+
+    @app.post("/v1/fetch")
+    async def fetch(req: FetchReq):
+        return await D().fetcher.fetch(req.url, render=req.render, max_chars=req.max_chars)
+
+    @app.post("/v1/crawl")
+    async def do_crawl(req: CrawlReq):
+        pages = await crawl(D().fetcher, req.url, max_pages=req.max_pages, max_depth=req.max_depth,
+                            same_domain=req.same_domain, include=req.include, query=req.query)
+        for p in pages:
+            p.text = p.text[: req.max_chars]
+            p.links = []
+        return {"start_url": req.url, "pages": pages, "ok": sum(p.ok for p in pages)}
+
+    @app.post("/v1/context")
+    async def context(req: ContextReq):
+        return await build_context(req.question, deps=D(), focus=req.focus, time_range=req.time_range,
+                                   max_sources=req.max_sources, max_chunks=req.max_chunks)
+
+    @app.post("/v1/answer")
+    async def answer(req: AnswerReq):
+        try:
+            return await quick_answer(req.question, deps=D(), messages=req.messages, focus=req.focus,
+                                      time_range=req.time_range, max_sources=req.max_sources)
+        except LLMUnavailable as exc:
+            pack = await build_context(req.question, deps=D(), focus=req.focus, time_range=req.time_range)
+            return JSONResponse(status_code=503, content={"error": "llm_unavailable", "detail": str(exc),
+                                                          "context": json.loads(pack.model_dump_json())})
+
+    @app.post("/v1/research")
+    async def research(req: ResearchReq):
+        jobs: JobManager = state["jobs"]
+        try:
+            await D().llm.get("writer")
+        except LLMUnavailable as exc:
+            raise HTTPException(503, detail={"error": "llm_unavailable", "detail": str(exc)})
+        params = req.model_dump()
+
+        def factory(emit, cancel):
+            return deep_research(req.question, deps=D(), depth=req.depth, focus=req.focus, max_pages=req.max_pages,
+                                 max_seconds=req.max_seconds, time_range=req.time_range, emit=emit, cancel=cancel)
+
+        job_id = jobs.start("research", params, factory)
+        if req.wait:
+            job = await jobs.wait(job_id, req.wait_seconds)
+            return job
+        return {"job_id": job_id, "state": jobs.get(job_id).state}
+
+    @app.get("/v1/jobs/{job_id}")
+    async def job(job_id: str, events: int = 50):
+        j = state["jobs"].get(job_id)
+        if not j:
+            raise HTTPException(404, "unknown job")
+        out = j.model_copy()
+        out.events = j.events[-events:] if events else []
+        return out
+
+    @app.get("/v1/jobs/{job_id}/events")
+    async def job_events(job_id: str, after: int = -1):
+        jobs: JobManager = state["jobs"]
+        if job_id not in jobs.jobs:
+            raise HTTPException(404, "unknown job")
+
+        async def gen():
+            async for ev in jobs.events(job_id, after):
+                yield {"event": ev.type, "id": str(ev.seq), "data": ev.model_dump_json()}
+
+        return EventSourceResponse(gen())
+
+    @app.post("/v1/jobs/{job_id}/cancel")
+    async def cancel(job_id: str):
+        return {"cancelled": state["jobs"].cancel(job_id)}
+
+    @app.post("/v1/admin/shutdown")
+    async def shutdown():
+        server = getattr(app.state, "server", None)
+        if server is not None:
+            asyncio.get_running_loop().call_later(0.3, lambda: setattr(server, "should_exit", True))
+        else:
+            asyncio.get_running_loop().call_later(0.3, lambda: os.kill(os.getpid(), signal.SIGTERM))
+        return {"ok": True}
+
+    return app

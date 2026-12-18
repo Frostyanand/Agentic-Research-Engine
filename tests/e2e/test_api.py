@@ -1,0 +1,65 @@
+import json
+import time
+
+import httpx
+import pytest
+
+pytestmark = pytest.mark.e2e
+
+
+def test_health(api):
+    h = httpx.get(api.base + "/health", timeout=10).json()
+    assert h["ok"] and h["version"] and "fake" in h["providers"] and h["llm"]["local"] is True
+
+
+def test_search_fetch_crawl(api, site):
+    r = httpx.post(api.base + "/v1/search", json={"query": "zorblax"}, timeout=30).json()
+    assert r["hits"] and r["providers_used"] == ["fake"]
+    f = httpx.post(api.base + "/v1/fetch", json={"url": site.base + "/article"}, timeout=30).json()
+    assert f["ok"] and "11.3 metres" in f["text"]
+    c = httpx.post(api.base + "/v1/crawl", json={"url": site.base + "/article", "max_pages": 5}, timeout=60).json()
+    urls = [p["url"] for p in c["pages"]]
+    assert site.base + "/second" in urls and not any("external.example" in u for u in urls)
+    assert not any("/private/" in u and p["ok"] for u, p in zip(urls, c["pages"]))
+
+
+def test_validation_errors(api):
+    assert httpx.post(api.base + "/v1/fetch", json={"url": "ftp://x"}, timeout=10).status_code == 422
+    assert httpx.post(api.base + "/v1/search", json={"query": ""}, timeout=10).status_code == 422
+
+
+def test_context_and_answer(api, site):
+    ctx = httpx.post(api.base + "/v1/context", json={"question": "Zorblax-7 telescope mirror size"}, timeout=60).json()
+    assert ctx["chunks"] and ctx["sources"][0]["n"] == 1
+    ans = httpx.post(api.base + "/v1/answer", json={"question": "Compare the Zorblax-7 telescope and its consortium"},
+                     timeout=60)
+    assert ans.status_code == 200 and ans.json()["sources"]
+
+
+def test_answer_without_llm_returns_evidence(api_no_llm):
+    r = httpx.post(api_no_llm.base + "/v1/answer", json={"question": "Zorblax-7 mirror size"}, timeout=60)
+    assert r.status_code == 503
+    body = r.json()
+    assert body["error"] == "llm_unavailable" and body["context"]["chunks"]
+    assert httpx.post(api_no_llm.base + "/v1/research", json={"question": "x y z"}, timeout=10).status_code == 503
+
+
+def test_research_job_with_sse(api, site):
+    job = httpx.post(api.base + "/v1/research", json={
+        "question": "Compare the Zorblax-7 telescope and its consortium leadership", "depth": "standard"}, timeout=30).json()
+    jid = job["job_id"]
+    types = []
+    with httpx.stream("GET", f"{api.base}/v1/jobs/{jid}/events", timeout=120) as s:
+        for line in s.iter_lines():
+            if line.startswith("event:"):
+                types.append(line.split(":", 1)[1].strip())
+    assert "plan" in types and "done" in types
+    st = httpx.get(f"{api.base}/v1/jobs/{jid}", timeout=10).json()
+    assert st["state"] == "done" and len(st["result"]["sources"]) >= 2
+
+
+def test_research_wait_and_cancel(api):
+    done = httpx.post(api.base + "/v1/research", json={"question": "Zorblax-7 telescope", "depth": "quick", "wait": True},
+                      timeout=120).json()
+    assert done["state"] == "done" and done["result"]["answer"]
+    assert httpx.get(api.base + "/v1/jobs/nope", timeout=10).status_code == 404
