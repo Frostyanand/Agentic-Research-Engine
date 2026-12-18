@@ -93,7 +93,8 @@ async def research_subquestion(subq: SubQ, run: RunContext) -> Findings:
             run.emit("search_error", f"all providers failed for {queries}", {"errors": errors})
         chunks, results = await gather_evidence(run.deps, subq.question, hits, max_sources=run.pages_per_subq,
                                                 shared=run.pages, budget=run.budget, freshness=run.time_sensitive,
-                                                rank_query=subq.question + " " + run.question)
+                                                rank_query=subq.question + " " + run.question,
+                                                deadline_s=float(run.deps.settings.fetch.get("evidence_deadline_deep_s", 25)))
         ok = sum(r.ok for r in results)
         run.emit("fetch", f"read {ok}/{len(results)} pages for: {subq.question}",
                  {"subq": subq.question, "ok": ok, "total": len(results)})

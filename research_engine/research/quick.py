@@ -53,9 +53,35 @@ def snippet_chunks(hits: list[SearchHit]) -> list[Chunk]:
                   flags=["snippet"]) for i, h in enumerate(hits) if h.snippet]
 
 
+_BACKGROUND: set = set()  # straggler fetches still running after the evidence deadline (kept referenced)
+
+
+async def _wait_enough(tasks: list, want_ok: int, deadline_s: float) -> list[FetchResult]:
+    """Wait until `want_ok` successful pages are in or the deadline passes; return the results finished so far."""
+    pending = set(tasks)
+    finished: list[FetchResult] = []
+    end = asyncio.get_running_loop().time() + deadline_s
+    while pending:
+        left = end - asyncio.get_running_loop().time()
+        if left <= 0:
+            break
+        done, pending = await asyncio.wait(pending, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            if not t.cancelled() and t.exception() is None:
+                finished.append(t.result())
+        if sum(r.ok for r in finished) >= want_ok:
+            break
+    for t in pending:
+        _BACKGROUND.add(t)
+        t.add_done_callback(_BACKGROUND.discard)
+    order = {id(t): i for i, t in enumerate(tasks)}
+    by_task = {id(t): t.result() for t in tasks if t.done() and not t.cancelled() and t.exception() is None}
+    return [by_task[i] for i in sorted(by_task, key=lambda k: order[k])] if by_task else finished
+
+
 async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sources: int,
                           shared: dict | None = None, budget=None, render: str | None = None, freshness: bool = False,
-                          rank_query: str | None = None) -> tuple[list[Chunk], list[FetchResult]]:
+                          rank_query: str | None = None, deadline_s: float | None = None) -> tuple[list[Chunk], list[FetchResult]]:
     """Fetch the best hits, chunk, and return chunks + fetch results.
 
     `shared` (url -> asyncio.Task[FetchResult]) lets parallel workers reuse pages another worker already fetched or is
@@ -77,7 +103,8 @@ async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sou
             shared[h.url] = task
     if budget is not None:
         budget.spend_page(new)
-    results = list(await asyncio.gather(*tasks)) if tasks else []
+    deadline = deadline_s if deadline_s is not None else float(deps.settings.fetch.get("evidence_deadline_s", 12))
+    results = await _wait_enough(tasks, max_sources, deadline) if tasks else []
     s = deps.settings.rank
     ok_docs = [r for r in results if r.ok][:max_sources + 2]
 

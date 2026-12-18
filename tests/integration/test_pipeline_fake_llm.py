@@ -96,3 +96,19 @@ async def test_followup_round_for_missing_piece(tmp_path, site):
     assert "Okonjo" in ans.answer and ans.stats["followup_round"] is True
     assert any(s.url.endswith("/second") for s in ans.sources)
     await deps.close()
+
+
+async def test_slow_page_does_not_block_evidence(tmp_path, site):
+    import time
+
+    from tests.fakes import FakeSearchProvider
+
+    rows = [(site.base + "/article", "Orbital Kittens Report", "Zorblax-7 mirror"),
+            (site.base + "/second", "Kestrel Consortium", "director"),
+            (site.base + "/slow", "Slow page", "drip")]
+    deps = make_deps(tmp_path, site.base, None, providers={"fake": FakeSearchProvider("fake", lambda q: rows)},
+                     settings_overrides={"fetch": {"evidence_deadline_s": 3}})
+    t = time.monotonic()
+    pack = await build_context("Zorblax-7 mirror size", deps=deps, max_sources=2)
+    assert time.monotonic() - t < 8 and pack.chunks
+    await deps.close()
