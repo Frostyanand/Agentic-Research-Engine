@@ -15,8 +15,35 @@ def _print(obj) -> None:
     sys.stdout.buffer.write((obj if isinstance(obj, str) else json.dumps(obj, indent=2, ensure_ascii=False)).encode() + b"\n")
 
 
+def opt_out_of_power_throttling() -> bool:
+    """Windows 11 EcoQoS throttles hidden background processes (like a service Core starts with no window) onto
+    efficiency cores at low clock: CPU-bound ranking ran ~5x slower. Opt this process out (no-op elsewhere)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESS_POWER_THROTTLING_STATE(ctypes.Structure):
+        _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+    execution_speed = 0x1
+    ignore_timer_resolution = 0x4
+    state = PROCESS_POWER_THROTTLING_STATE(1, execution_speed | ignore_timer_resolution, 0)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.SetProcessInformation.restype = wintypes.BOOL
+    process_power_throttling = 4
+    ok = kernel32.SetProcessInformation(kernel32.GetCurrentProcess(), process_power_throttling,
+                                        ctypes.byref(state), ctypes.sizeof(state))
+    return bool(ok)
+
+
 def cmd_serve(args) -> int:
     import uvicorn
+
+    if opt_out_of_power_throttling():
+        logging.getLogger("research_engine").info("opted out of Windows power throttling (EcoQoS)")
 
     from .config import load_settings
     from .service import create_app
