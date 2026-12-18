@@ -108,3 +108,20 @@ async def test_failover_to_local_when_cloud_call_fails():
     assert await llm.complete([ChatMessage("user", "x")]) == "local"
     assert llm.name == "local"
     assert (await r.get("writer")).names == ["local"]  # cloud is backed off now
+
+
+@respx.mock
+async def test_per_role_cloud_models():
+    import json
+
+    route = respx.post("http://router.test/v1/chat/completions").mock(
+        side_effect=lambda req: httpx.Response(200, json={"choices": [{"message": {"content": json.loads(req.content)["model"]}}]}))
+    respx.get("http://router.test/health").mock(return_value=httpx.Response(200, json={"ok": True}))
+    s = load_settings({"llm": {"mode": "cloud", "cloud_url": "http://router.test",
+                               "cloud_models": {"writer": "big-model", "worker": "fast-model"}}})
+    r = LLMRouter(s)
+    assert await (await r.get("writer")).complete([ChatMessage("user", "x")]) == "big-model"
+    assert await (await r.get("worker")).complete([ChatMessage("user", "x")]) == "fast-model"
+    assert await (await r.get("planner")).complete([ChatMessage("user", "x")]) == "auto"
+    assert route.call_count == 3
+    await r.close()

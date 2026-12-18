@@ -70,6 +70,16 @@ timeout_s = 240
 health_cache_s = 60
 failed_backoff_s = 120    # after a backend errors, skip it this long before trying it again
 
+# Per-role cloud model names (sent to the cloud-router as "model"; "auto" lets the router pick). A strong reasoning
+# model for planning/writing and a fast one for per-page notes is the best quality/latency trade. The router falls
+# back to another tier when a named model is unavailable. Example for the Jarvis cloud-router:
+#   planner = "openai/gpt-oss-120b"; writer = "openai/gpt-oss-120b"; worker = "qwen/qwen3.8-27b"; verifier = "qwen/qwen3.8-27b"
+[llm.cloud_models]
+planner = "auto"
+writer = "auto"
+worker = "auto"
+verifier = "auto"
+
 [llm.roles]
 # Which backend each role prefers in auto mode. "cloud" = cloud first, then local; "local" = local first.
 # All cloud-first by default: the local GPU model is shared with the master agent (one 9B fits in 6 GB), so research

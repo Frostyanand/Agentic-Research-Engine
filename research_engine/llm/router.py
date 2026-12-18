@@ -38,10 +38,11 @@ class _Limited:
 class _Failover:
     """A role's client: primary backend, and on any error one retry on the next healthy backend."""
 
-    def __init__(self, router: "LLMRouter", names: list[str]):
+    def __init__(self, router: "LLMRouter", names: list[str], role: str = ""):
         self.router = router
         self.names = names
-        self.name = router.backends[names[0]].name
+        self.role = role
+        self.name = router.client_for(names[0], role).name
 
     async def complete(self, messages, **kw) -> str:
         last: Exception | None = None
@@ -49,9 +50,10 @@ class _Failover:
             if i > 0 and not await self.router._is_healthy(n):
                 continue
             try:
-                out = await self.router.backends[n].complete(messages, **kw)
+                client = self.router.client_for(n, self.role)
+                out = await client.complete(messages, **kw)
                 if i > 0:
-                    self.name = self.router.backends[n].name
+                    self.name = client.name
                 return out
             except Exception as exc:  # timeout, 5xx, upstream exhausted
                 last = exc
@@ -81,6 +83,19 @@ class LLMRouter:
             }
         limits = {"local": s.local_concurrency, "cloud": s.cloud_concurrency}
         self.backends = {k: _Limited(v, limits.get(k, 2)) for k, v in backends.items()}
+        # Per-role cloud models share the cloud backend's health + concurrency but send their own model name.
+        self._role_cloud: dict[str, _Limited] = {}
+        models = s.get("cloud_models")
+        models = models.as_dict() if hasattr(models, "as_dict") else dict(models or {})
+        if "cloud" in self.backends and isinstance(self.backends["cloud"].client, OpenAICompatClient):
+            base = self.backends["cloud"]
+            for role, name in models.items():
+                if name and name != "auto" and name != base.client.model:
+                    client = OpenAICompatClient(base_url=s.cloud_url, model=name, api_key=s.cloud_api_key,
+                                                timeout_s=s.timeout_s)
+                    limited = _Limited(client, limits.get("cloud", 4))
+                    limited._sem = base._sem  # one concurrency budget for the whole router
+                    self._role_cloud[role] = limited
         self._health: dict[str, tuple[float, bool]] = {}
         self._health_ttl = s.health_cache_s
 
@@ -103,11 +118,16 @@ class LLMRouter:
         first = self.roles.get(role, "local")
         return [first, "cloud" if first == "local" else "local"]
 
+    def client_for(self, backend: str, role: str):
+        if backend == "cloud" and role in self._role_cloud:
+            return self._role_cloud[role]
+        return self.backends[backend]
+
     async def get(self, role: str):
         order = [n for n in self.order_for(role) if n in self.backends]
         for i, name in enumerate(order):
             if await self._is_healthy(name):
-                return _Failover(self, order[i:])
+                return _Failover(self, order[i:], role)
         raise LLMUnavailable(f"no healthy LLM backend for role {role!r} (tried {order})")
 
     async def status(self) -> dict[str, bool]:
@@ -117,8 +137,8 @@ class LLMRouter:
 
     @property
     def calls(self) -> int:
-        return sum(b.calls for b in self.backends.values())
+        return sum(b.calls for b in self.backends.values()) + sum(b.calls for b in self._role_cloud.values())
 
     async def close(self) -> None:
-        for b in self.backends.values():
+        for b in list(self.backends.values()) + list(self._role_cloud.values()):
             await b.close()
