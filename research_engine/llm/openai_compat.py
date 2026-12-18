@@ -1,0 +1,42 @@
+"""OpenAI-compatible chat backend (Jarvis cloud-router by default, or any /v1/chat/completions server)."""
+
+from __future__ import annotations
+
+import httpx
+
+from .jsonfix import strip_thinking
+
+
+class OpenAICompatClient:
+    def __init__(self, *, base_url: str, model: str = "auto", api_key: str = "", timeout_s: float = 240):
+        self.name = f"cloud:{model}"
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._http = httpx.AsyncClient(timeout=timeout_s, headers=headers)
+
+    async def healthy(self) -> bool:
+        try:
+            r = await self._http.post(f"{self.base_url}/v1/chat/completions", timeout=30, json={
+                "model": self.model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]})
+            return r.status_code == 200 and bool((r.json().get("choices") or [{}])[0].get("message"))
+        except Exception:
+            return False
+
+    async def complete(self, messages, *, max_tokens=1024, temperature=0.2, json_mode=False) -> str:
+        body = {"model": self.model, "max_tokens": max_tokens, "temperature": temperature,
+                "messages": [{"role": m.role, "content": m.content} for m in messages]}
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        r = await self._http.post(f"{self.base_url}/v1/chat/completions", json=body)
+        if r.status_code in (400, 422) and json_mode:  # some upstreams reject response_format
+            body.pop("response_format", None)
+            r = await self._http.post(f"{self.base_url}/v1/chat/completions", json=body)
+        r.raise_for_status()
+        data = r.json()
+        if "error" in data and not data.get("choices"):
+            raise RuntimeError(str(data["error"])[:300])
+        return strip_thinking(data["choices"][0]["message"].get("content") or "")
+
+    async def close(self) -> None:
+        await self._http.aclose()
