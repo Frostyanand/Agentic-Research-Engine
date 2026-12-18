@@ -16,7 +16,11 @@ KEY_ENV = {
     "exa": "EXA_API_KEY",
     "serper": "SERPER_API_KEY",
     "jina": "JINA_API_KEY",
+    "parallel": "PARALLEL_API_KEY",
+    "keenable": "KEENABLE_API_KEY",
+    "github": "GITHUB_TOKEN",
 }
+KEYS_FILE = "keys.toml"
 
 
 class Section:
@@ -40,14 +44,23 @@ class Section:
         return copy.deepcopy(self._data)
 
 
+def _as_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [p.strip() for p in value.split(",") if p.strip()]
+    return [str(v).strip() for v in value if str(v).strip()]
+
+
 class Settings(Section):
     @property
-    def keys(self) -> dict[str, str]:  # type: ignore[override]
-        return dict(self._data.get("keys", {}))
+    def keys(self) -> dict[str, list[str]]:  # type: ignore[override]
+        """provider -> list of API keys (a pool; order = preference)."""
+        return {k: _as_list(v) for k, v in self._data.get("keys", {}).items()}
 
     def redacted(self) -> dict[str, Any]:
         data = self.as_dict()
-        data["keys"] = {k: ("set" if v else "") for k, v in data.get("keys", {}).items()}
+        data["keys"] = {k: f"{len(_as_list(v))} key(s)" if _as_list(v) else "" for k, v in data.get("keys", {}).items()}
         if data.get("llm", {}).get("cloud_api_key"):
             data["llm"]["cloud_api_key"] = "set"
         return data
@@ -87,8 +100,25 @@ def _env_layer(data: dict) -> None:
         else:
             node[parts[-1]] = _coerce(raw, node.get(parts[-1], ""))
     for key, env in KEY_ENV.items():
-        if os.environ.get(env):
-            data.setdefault("keys", {})[key] = os.environ[env]
+        for name in (env, env + "S"):  # BRAVE_API_KEY or BRAVE_API_KEYS, comma-separated for several
+            if os.environ.get(name):
+                data.setdefault("keys", {})[key] = _as_list(data.get("keys", {}).get(key)) + _as_list(os.environ[name])
+
+
+def keys_files() -> list:
+    """Key files, lowest priority first: <module>/keys.toml then <workspace>/keys.toml (both gitignored)."""
+    return [paths.MODULE_DIR / KEYS_FILE, paths.workspace() / KEYS_FILE]
+
+
+def _keys_layer(data: dict) -> None:
+    for f in keys_files():
+        if f.exists():
+            raw = tomllib.loads(f.read_text(encoding="utf-8"))
+            section = raw.get("keys", raw)
+            for provider, value in section.items():
+                if isinstance(value, (list, str)):
+                    merged = _as_list(data.setdefault("keys", {}).get(provider)) + _as_list(value)
+                    data["keys"][provider] = list(dict.fromkeys(merged))
 
 
 def _resolve_local_model(data: dict) -> None:
@@ -117,14 +147,31 @@ def _resolve_local_model(data: dict) -> None:
         llm["local_models_dir"] = str((root / llm["local_models_dir"]).resolve())
 
 
+def _resolve_cloud_url(data: dict) -> None:
+    llm = data.setdefault("llm", {})
+    if llm.get("cloud_url", "auto") not in ("", "auto"):
+        return
+    port = 11437
+    root = paths.fabric_root()
+    if root:
+        pf = root / "modules" / "cloud-router" / "logs" / "cloud_router.port"
+        try:
+            port = int(pf.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            pass
+    llm["cloud_url"] = f"http://127.0.0.1:{port}"
+
+
 def load_settings(overrides: dict | None = None) -> Settings:
     text = resources.files("research_engine").joinpath("default.toml").read_text(encoding="utf-8")
     data = tomllib.loads(text)
     user_cfg = paths.workspace() / "config.toml"
     if user_cfg.exists():
         _deep_merge(data, tomllib.loads(user_cfg.read_text(encoding="utf-8")))
+    _keys_layer(data)
     _env_layer(data)
     if overrides:
         _deep_merge(data, copy.deepcopy(overrides))
     _resolve_local_model(data)
+    _resolve_cloud_url(data)
     return Settings(data)

@@ -16,8 +16,16 @@ class OpenAICompatClient:
         self._http = httpx.AsyncClient(timeout=timeout_s, headers=headers)
 
     async def healthy(self) -> bool:
+        """Cheap liveness: the router's /health when it has one (Jarvis cloud-router does), else a tiny chat call.
+        A router that is up but has no working upstream is caught by the failover wrapper on the first real call."""
         try:
-            r = await self._http.post(f"{self.base_url}/v1/chat/completions", timeout=30, json={
+            r = await self._http.get(f"{self.base_url}/health", timeout=5)
+            if r.status_code == 200 and r.headers.get("content-type", "").startswith("application/json"):
+                return bool(r.json().get("ok", True))
+        except Exception:
+            pass
+        try:
+            r = await self._http.post(f"{self.base_url}/v1/chat/completions", timeout=90, json={
                 "model": self.model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply OK"}]})
             return r.status_code == 200 and bool((r.json().get("choices") or [{}])[0].get("message"))
         except Exception:

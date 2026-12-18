@@ -6,9 +6,15 @@ port = 11470
 max_concurrent_jobs = 2
 
 [search]
+# Per-provider circuit breaker: after `breaker_failures` consecutive failures a provider is skipped for
+# `breaker_cooldown_s` (doubling on repeat, max 15 min) so a throttled engine is not hammered.
+breaker_failures = 3
+breaker_cooldown_s = 60
+# Minimum seconds between calls to the same keyless provider (polite pacing avoids throttling).
+min_interval_s = { ddgs = 1.0, parallel = 0.5, keenable = 0.3, wikipedia = 0.1 }
 # General providers, tried together and merged with reciprocal rank fusion.
 # Keyed providers (brave, tavily, exa, serper, jina) join automatically when their key is set.
-providers = ["ddgs", "wikipedia", "searxng", "brave", "tavily", "exa", "serper", "jina"]
+providers = ["ddgs", "wikipedia", "parallel", "keenable", "searxng", "brave", "tavily", "exa", "serper", "jina"]
 searxng_url = ""          # e.g. http://127.0.0.1:8888
 ddgs_backend = "auto"     # ddgs metasearch backends: auto | "bing,brave,duckduckgo,google,mojeek,wikipedia"
 region = "us-en"
@@ -55,20 +61,23 @@ local_domain = "agentic-coding"
 local_num_ctx = 0         # 0 = from runtime.json (fallback 8192)
 fallback_model = "qwen3.5:9b"
 local_priority = 30
-cloud_url = "http://127.0.0.1:11437"
+cloud_url = "auto"        # auto = <fabric>/modules/cloud-router/logs/cloud_router.port, else http://127.0.0.1:11437
 cloud_model = "auto"
 cloud_api_key = ""
 local_concurrency = 1
 cloud_concurrency = 4
 timeout_s = 240
-health_cache_s = 30
+health_cache_s = 60
+failed_backoff_s = 120    # after a backend errors, skip it this long before trying it again
 
 [llm.roles]
 # Which backend each role prefers in auto mode. "cloud" = cloud first, then local; "local" = local first.
+# All cloud-first by default: the local GPU model is shared with the master agent (one 9B fits in 6 GB), so research
+# should not queue in front of the master's chat while the cloud-router is available. Local is the fallback.
 planner = "cloud"
 writer = "cloud"
-worker = "local"
-verifier = "local"
+worker = "cloud"
+verifier = "cloud"
 
 [research]
 parallel_workers = 3
@@ -76,9 +85,13 @@ max_pages_cap = 300
 writer_chunks = 14
 support_threshold = 0.35
 
+# API keys live in keys.toml (gitignored; see keys.example.toml), never here. Lists = key pools with failover.
 [keys]
-brave = ""
-tavily = ""
-exa = ""
-serper = ""
-jina = ""
+brave = []
+tavily = []
+exa = []
+serper = []
+jina = []
+parallel = []
+keenable = []
+github = []

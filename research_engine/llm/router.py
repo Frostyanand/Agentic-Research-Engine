@@ -35,6 +35,36 @@ class _Limited:
         await self.client.close()
 
 
+class _Failover:
+    """A role's client: primary backend, and on any error one retry on the next healthy backend."""
+
+    def __init__(self, router: "LLMRouter", names: list[str]):
+        self.router = router
+        self.names = names
+        self.name = router.backends[names[0]].name
+
+    async def complete(self, messages, **kw) -> str:
+        last: Exception | None = None
+        for i, n in enumerate(self.names):
+            if i > 0 and not await self.router._is_healthy(n):
+                continue
+            try:
+                out = await self.router.backends[n].complete(messages, **kw)
+                if i > 0:
+                    self.name = self.router.backends[n].name
+                return out
+            except Exception as exc:  # timeout, 5xx, upstream exhausted
+                last = exc
+                self.router.mark_failed(n)
+        raise LLMUnavailable(f"all LLM backends failed: {last}") from last
+
+    async def healthy(self) -> bool:
+        return True
+
+    async def close(self) -> None:
+        return None
+
+
 class LLMRouter:
     def __init__(self, settings: Settings, backends: dict | None = None):
         s = settings.llm
@@ -63,7 +93,9 @@ class LLMRouter:
         return ok
 
     def mark_failed(self, name: str) -> None:
-        self._health[name] = (time.monotonic(), False)
+        # stays "unhealthy" for failed_backoff_s (health cache entries are timestamped; push it into the future)
+        backoff = float(self.settings.llm.get("failed_backoff_s", 120))
+        self._health[name] = (time.monotonic() + max(0.0, backoff - self._health_ttl), False)
 
     def order_for(self, role: str) -> list[str]:
         if self.mode in ("local", "cloud"):
@@ -72,10 +104,11 @@ class LLMRouter:
         return [first, "cloud" if first == "local" else "local"]
 
     async def get(self, role: str):
-        for name in self.order_for(role):
-            if name in self.backends and await self._is_healthy(name):
-                return self.backends[name]
-        raise LLMUnavailable(f"no healthy LLM backend for role {role!r} (tried {self.order_for(role)})")
+        order = [n for n in self.order_for(role) if n in self.backends]
+        for i, name in enumerate(order):
+            if await self._is_healthy(name):
+                return _Failover(self, order[i:])
+        raise LLMUnavailable(f"no healthy LLM backend for role {role!r} (tried {order})")
 
     async def status(self) -> dict[str, bool]:
         names = list(self.backends)

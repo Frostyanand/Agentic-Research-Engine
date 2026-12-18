@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from dataclasses import dataclass
 
 from ..cache import Cache, search_key
 from ..config import Settings
@@ -12,6 +14,7 @@ from ..textutil import normalize_url
 from .ddgs_provider import DdgsProvider
 from .keyed import BraveProvider, ExaProvider, JinaProvider, SerperProvider, TavilyProvider
 from .searxng import SearxngProvider
+from .ai_search import KeenableProvider, ParallelProvider
 from .verticals import ArxivProvider, GithubProvider, HackerNewsProvider, WikipediaProvider
 
 log = logging.getLogger(__name__)
@@ -65,16 +68,26 @@ def build_providers(settings: Settings) -> dict[str, object]:
     return {
         "ddgs": DdgsProvider(backend=s.ddgs_backend, region=s.region, timeout_s=t),
         "searxng": SearxngProvider(s.searxng_url, t),
-        "brave": BraveProvider(keys.get("brave", ""), t),
-        "tavily": TavilyProvider(keys.get("tavily", ""), t),
-        "exa": ExaProvider(keys.get("exa", ""), t),
-        "serper": SerperProvider(keys.get("serper", ""), t),
-        "jina": JinaProvider(keys.get("jina", ""), t),
+        "brave": BraveProvider(keys.get("brave", []), t),
+        "tavily": TavilyProvider(keys.get("tavily", []), t),
+        "exa": ExaProvider(keys.get("exa", []), t),
+        "serper": SerperProvider(keys.get("serper", []), t),
+        "jina": JinaProvider(keys.get("jina", []), t),
+        "parallel": ParallelProvider(keys.get("parallel", []), max(t, 20)),
+        "keenable": KeenableProvider(keys.get("keenable", []), t),
         "wikipedia": WikipediaProvider(timeout_s=t),
         "arxiv": ArxivProvider(t),
-        "github": GithubProvider(timeout_s=t),
+        "github": GithubProvider(token=(keys.get("github") or [""])[0], timeout_s=t),
         "hackernews": HackerNewsProvider(t),
     }
+
+
+@dataclass
+class _Breaker:
+    failures: int = 0
+    open_until: float = 0.0
+    trips: int = 0
+    last_error: str = ""
 
 
 class SearchRouter:
@@ -83,22 +96,78 @@ class SearchRouter:
         self.cache = cache
         self.providers = providers if providers is not None else build_providers(settings)
         self.general = [p for p in settings.search.providers if p in self.providers]
+        s = settings.search
+        self._breaker_failures = int(s.get("breaker_failures", 3))
+        self._breaker_cooldown = float(s.get("breaker_cooldown_s", 60))
+        mi = s.get("min_interval_s", {})
+        self._min_interval = mi.as_dict() if hasattr(mi, "as_dict") else dict(mi or {})
+        self._breakers: dict[str, _Breaker] = {}
+        self._pace_locks: dict[str, asyncio.Lock] = {}
+        self._last_call: dict[str, float] = {}
+
+    def _open(self, name: str) -> bool:
+        b = self._breakers.get(name)
+        return bool(b and b.open_until > time.monotonic())
 
     def provider_names(self, focus: str = "web") -> list[str]:
-        names = [n for n in self.general if self.providers[n].available()]
+        names = [n for n in self.general if self.providers[n].available() and not self._open(n)]
         for v in FOCUS_VERTICALS.get(focus, []):
-            if v in self.providers and self.providers[v].available() and v not in names:
+            if v in self.providers and self.providers[v].available() and v not in names and not self._open(v):
                 names.append(v)
+        if not names:  # every breaker open: try them anyway rather than return nothing
+            names = [n for n in self.general if self.providers[n].available()]
         return names
 
     def status(self) -> dict[str, bool]:
-        return {n: bool(p.available()) for n, p in self.providers.items()}
+        return {n: bool(p.available()) and not self._open(n) for n, p in self.providers.items()}
+
+    def health(self) -> dict[str, dict]:
+        now = time.monotonic()
+        out = {}
+        for n, p in self.providers.items():
+            b = self._breakers.get(n, _Breaker())
+            pool = getattr(p, "pool", None)
+            out[n] = {"available": bool(p.available()), "breaker_open_s": max(0, round(b.open_until - now)),
+                      "consecutive_failures": b.failures, "last_error": b.last_error,
+                      "keys": pool.status() if pool else None}
+        return out
+
+    def _record(self, name: str, ok: bool, error: str = "") -> None:
+        b = self._breakers.setdefault(name, _Breaker())
+        if ok:
+            b.failures, b.trips = 0, 0
+            return
+        b.failures += 1
+        b.last_error = error[:200]
+        if b.failures >= self._breaker_failures:
+            b.trips += 1
+            b.open_until = time.monotonic() + min(900, self._breaker_cooldown * 2 ** (b.trips - 1))
+            b.failures = 0
+            log.warning("search provider %s tripped breaker for %.0fs: %s", name, b.open_until - time.monotonic(), error)
+
+    async def _pace(self, name: str) -> None:
+        gap = float(self._min_interval.get(name, 0) or 0)
+        if gap <= 0:
+            return
+        lock = self._pace_locks.setdefault(name, asyncio.Lock())
+        async with lock:
+            wait = self._last_call.get(name, 0) + gap - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_call[name] = time.monotonic()
 
     async def _one(self, name: str, query: str, max_results: int, time_range: str | None, focus: str):
         provider = self.providers[name]
         timeout = float(getattr(provider, "budget_s", None) or self.settings.search.timeout_s) + 3
-        return await asyncio.wait_for(
-            provider.search(query, max_results=max_results, time_range=time_range, focus=focus), timeout)
+        await self._pace(name)
+        try:
+            res = await asyncio.wait_for(
+                provider.search(query, max_results=max_results, time_range=time_range, focus=focus), timeout)
+        except BaseException as exc:
+            self._record(name, False, f"{type(exc).__name__}: {exc}")
+            raise
+        self._record(name, True)
+        return res
 
     async def search(self, query: str, *, max_results: int | None = None, focus: str = "web",
                      time_range: str | None = None, providers: list[str] | None = None) -> SearchResponse:

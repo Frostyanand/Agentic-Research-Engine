@@ -1,0 +1,25 @@
+# Jarvis Research Engine - API keys.
+#
+# Copy this file to keys.toml (same folder, or <workspace>/keys.toml) and fill in your keys.
+# keys.toml is gitignored and never committed. Keys are never logged or returned by the API.
+#
+# Every provider takes a LIST: the engine rotates through the keys and, when one is rate-limited (429),
+# rejected (401/403) or out of credit (402), cools it down and fails over to the next one.
+# Respect each provider's terms of service: several keys are meant for separate paid plans / team members,
+# not for multiplying a single free tier.
+#
+# Keyless engines (ddgs metasearch, Wikipedia, Parallel public search, Keenable public search) work without any
+# key; adding keys makes search faster and far more resistant to throttling.
+
+[keys]
+brave = []      # https://api-dashboard.search.brave.com  (own index, ~$5 / 1k)
+tavily = []     # https://app.tavily.com  (1,000 free credits / month)
+exa = []        # https://dashboard.exa.ai  (neural search)
+serper = []     # https://serper.dev  (Google SERP)
+jina = []       # https://jina.ai/reader  (s.jina.ai search)
+parallel = []   # https://platform.parallel.ai  (empty = free public MCP search)
+keenable = []   # https://keenable.ai  (empty = free public endpoint)
+github = []     # optional GitHub token for code-focus search (higher rate limit)
+
+# Example with failover:
+# tavily = ["tvly-aaaa...", "tvly-bbbb..."]

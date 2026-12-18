@@ -20,8 +20,8 @@ def test_env_override(monkeypatch):
     s = load_settings()
     assert s.service.port == 11999
     assert s.fetch.respect_robots is False
-    assert s.keys["brave"] == "x"
-    assert s.redacted()["keys"]["brave"] == "set"
+    assert s.keys["brave"] == ["x"]
+    assert s.redacted()["keys"]["brave"] == "1 key(s)"
 
 
 def test_overrides_win():
@@ -57,3 +57,14 @@ def test_local_model_fallback_and_explicit(monkeypatch, tmp_path):
     assert s.llm.local_model == "qwen3.5:9b" and s.llm.local_num_ctx == 8192
     s2 = load_settings({"llm": {"local_model": "x:1", "local_num_ctx": 4096}})
     assert s2.llm.local_model == "x:1" and s2.llm.local_num_ctx == 4096
+
+
+def test_cloud_url_from_port_file(monkeypatch, tmp_path):
+    root = tmp_path / "fabric"
+    (root / "core").mkdir(parents=True)
+    pf = root / "modules" / "cloud-router" / "logs"
+    pf.mkdir(parents=True)
+    (pf / "cloud_router.port").write_text("11438\n")
+    monkeypatch.setattr(paths, "fabric_root", lambda: root)
+    assert load_settings().llm.cloud_url == "http://127.0.0.1:11438"
+    assert load_settings({"llm": {"cloud_url": "http://x:1"}}).llm.cloud_url == "http://x:1"

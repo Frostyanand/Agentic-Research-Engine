@@ -28,7 +28,10 @@ class Stub:
 async def test_role_preferences_auto():
     r = LLMRouter(load_settings(), {"local": Stub("local", True), "cloud": Stub("cloud", True)})
     assert (await r.get("planner")).name == "cloud"
-    assert (await r.get("worker")).name == "local"
+    assert (await r.get("worker")).name == "cloud"  # keep the shared local model free for the master
+    r2 = LLMRouter(load_settings({"llm": {"roles": {"worker": "local"}}}),
+                   {"local": Stub("local", True), "cloud": Stub("cloud", True)})
+    assert (await r2.get("worker")).name == "local"
 
 
 async def test_fallback_when_preferred_down():
@@ -91,3 +94,17 @@ async def test_core_acquire_matches_master_lease_params():
     assert c.reused is True
     c.lease_id = None
     await c.close()
+
+
+class Boom(Stub):
+    async def complete(self, messages, **kw):
+        raise RuntimeError("upstream exhausted")
+
+
+async def test_failover_to_local_when_cloud_call_fails():
+    cloud, local = Boom("cloud", True), Stub("local", True)
+    r = LLMRouter(load_settings(), {"local": local, "cloud": cloud})
+    llm = await r.get("writer")
+    assert await llm.complete([ChatMessage("user", "x")]) == "local"
+    assert llm.name == "local"
+    assert (await r.get("writer")).names == ["local"]  # cloud is backed off now
