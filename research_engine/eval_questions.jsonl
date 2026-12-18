@@ -1,0 +1,24 @@
+{"id": "fact-python-creator", "kind": "fact", "q": "Who created the Python programming language?", "aliases": ["guido van rossum"]}
+{"id": "fact-eiffel", "kind": "fact", "q": "In what year was the Eiffel Tower completed?", "aliases": ["1889"]}
+{"id": "fact-everest", "kind": "fact", "q": "What is the official height of Mount Everest in metres according to the 2020 China-Nepal survey?", "aliases": ["8848.86", "8,848.86"]}
+{"id": "fact-solitude", "kind": "fact", "q": "Who wrote the novel One Hundred Years of Solitude?", "aliases": ["garcia marquez", "gabriel garcia"]}
+{"id": "fact-element74", "kind": "fact", "q": "Which chemical element has atomic number 74?", "aliases": ["tungsten", "wolfram"]}
+{"id": "fact-rust-origin", "kind": "fact", "q": "Which organization originally sponsored the development of the Rust programming language?", "aliases": ["mozilla"]}
+{"id": "fact-crawl4ai-license", "kind": "fact", "q": "What open source license is the Crawl4AI web crawler released under?", "aliases": ["apache"]}
+{"id": "fact-firecrawl-license", "kind": "fact", "q": "What license does the open-source Firecrawl repository use for its core?", "aliases": ["agpl", "affero"]}
+{"id": "fact-attention-author", "kind": "fact", "q": "Who is the first author of the paper Attention Is All You Need?", "aliases": ["vaswani"]}
+{"id": "fact-australia", "kind": "fact", "q": "What is the capital city of Australia?", "aliases": ["canberra"]}
+{"id": "fact-farside", "kind": "fact", "q": "Which spacecraft made the first soft landing on the far side of the Moon?", "aliases": ["chang'e 4", "chang'e-4", "change 4", "chang e 4"]}
+{"id": "fact-jwst-launch", "kind": "fact", "q": "In which year did the James Webb Space Telescope launch?", "aliases": ["2021"]}
+{"id": "fact-ddgs-former", "kind": "fact", "q": "What was the Python package ddgs (DDGS metasearch library) previously named?", "aliases": ["duckduckgo_search", "duckduckgo-search", "duckduckgo search"]}
+{"id": "fact-postgres-port", "kind": "fact", "q": "What is the default TCP port of a PostgreSQL server?", "aliases": ["5432"]}
+{"id": "fact-parasite", "kind": "fact", "q": "Who directed the 2019 film Parasite?", "aliases": ["bong joon"]}
+{"id": "fact-perseverance", "kind": "fact", "q": "What is the name of the NASA rover that landed in Jezero crater in February 2021?", "aliases": ["perseverance"]}
+{"id": "fact-searxng", "kind": "fact", "q": "What kind of software is SearXNG?", "aliases": ["metasearch", "meta search", "meta-search"]}
+{"id": "fact-gold", "kind": "fact", "q": "What is the atomic number of gold?", "aliases": ["79"]}
+{"id": "hop-pixel-hq", "kind": "multihop", "q": "In which city is the headquarters of the company that makes the Pixel smartphones?", "aliases": ["mountain view"]}
+{"id": "hop-linux-creator-birth", "kind": "multihop", "q": "In what year was the creator of the Linux kernel born?", "aliases": ["1969"]}
+{"id": "hop-transformers-company", "kind": "multihop", "q": "Which company employed most of the authors of the original Transformer paper when it was published?", "aliases": ["google"]}
+{"id": "fresh-python", "kind": "fresh", "q": "What is the latest stable major version of Python as of December 2026?", "aliases": ["3.15"], "as_of": "2026-12-18"}
+{"id": "fresh-ubuntu-lts", "kind": "fresh", "q": "What is the version number of the Ubuntu LTS release published in April 2026?", "aliases": ["26.04"], "as_of": "2026-12-18"}
+{"id": "fresh-wc2026-host", "kind": "fresh", "q": "In which stadium was the 2026 FIFA World Cup final played?", "aliases": ["metlife", "new york new jersey stadium"], "as_of": "2026-12-18"}

@@ -8,7 +8,7 @@ max_concurrent_jobs = 2
 [search]
 # General providers, tried together and merged with reciprocal rank fusion.
 # Keyed providers (brave, tavily, exa, serper, jina) join automatically when their key is set.
-providers = ["ddgs", "searxng", "brave", "tavily", "exa", "serper", "jina"]
+providers = ["ddgs", "wikipedia", "searxng", "brave", "tavily", "exa", "serper", "jina"]
 searxng_url = ""          # e.g. http://127.0.0.1:8888
 ddgs_backend = "auto"     # ddgs metasearch backends: auto | "bing,brave,duckduckgo,google,mojeek,wikipedia"
 region = "us-en"
@@ -39,7 +39,7 @@ use_embeddings = true
 use_reranker = true
 chunk_tokens = 350
 chunk_overlap = 50
-max_per_domain = 3
+max_per_domain = 5
 mmr_lambda = 0.7
 
 [llm]

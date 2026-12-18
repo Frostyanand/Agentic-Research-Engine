@@ -136,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "doctor":
         return cmd_doctor(args)
     if args.cmd == "eval":
-        from evals.run_eval import run as run_eval  # type: ignore
+        from .evals import run as run_eval
         return asyncio.run(run_eval(mode=args.mode, limit=args.limit))
     return asyncio.run(_run(args))
 

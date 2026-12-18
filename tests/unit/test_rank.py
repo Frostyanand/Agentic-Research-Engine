@@ -35,12 +35,12 @@ def _c(i, url, text, flags=None):
 
 
 def test_rank_chunks_relevance_domain_cap_and_dedupe():
-    chunks = [_c(i, "https://same.com/p", f"Python 3.15 release notes item {i} with python version details") for i in range(6)]
+    chunks = [_c(i, f"https://same.com/p{i % 2}", f"Python 3.15 release notes item {i} with python version details") for i in range(6)]
     chunks.append(_c(10, "https://other.com", "Python version history and release schedule for python 3.15"))
     chunks.append(_c(11, "https://noise.com", "Banana bread recipe with walnuts"))
     out = rank_chunks("python 3.15 release version", chunks, top_k=5, max_per_domain=2)
     domains = [c.url for c in out]
-    assert domains.count("https://same.com/p") <= 2
+    assert sum(u.startswith("https://same.com") for u in domains) <= 2
     assert "https://other.com" in domains
     assert out[-1].url == "https://noise.com" or "https://noise.com" not in domains[:2]
 

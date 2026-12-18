@@ -32,13 +32,22 @@ def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + np.exp(-x))
 
 
-def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_domain: int = 3, mmr_lambda: float = 0.7,
-                embedder: Embedder | None = None, reranker: Reranker | None = None, candidates: int = 60,
-                freshness: bool = False) -> list[Chunk]:
+def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_domain: int = 5, mmr_lambda: float = 0.7,
+                embedder: Embedder | None = None, reranker: Reranker | None = None, candidates: int = 90, max_per_url: int = 3,
+                freshness: bool = False, prefilter: int = 120) -> list[Chunk]:
     if not chunks:
         return []
     q_tokens = tokenize(query)
     bm = BM25([tokenize(c.text) for c in chunks]).scores(q_tokens)
+    if len(chunks) > prefilter:  # bound CPU cost of embeddings: BM25 top-N + each document's lead chunk
+        keep = set(sorted(range(len(chunks)), key=lambda i: bm[i], reverse=True)[:prefilter])
+        firsts: dict[str, int] = {}
+        for i, c in enumerate(chunks):
+            firsts.setdefault(c.url, i)
+        keep |= set(firsts.values())
+        idx = sorted(keep)
+        chunks = [chunks[i] for i in idx]
+        bm = [bm[i] for i in idx]
     lists = [sorted(range(len(chunks)), key=lambda i: bm[i], reverse=True)]
     vecs = embedder.embed([c.text for c in chunks]) if embedder else None
     qv = embedder.embed_query(query) if (embedder and vecs is not None) else None
@@ -70,12 +79,13 @@ def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_dom
     # MMR diversity + domain cap
     selected: list[int] = []
     per_domain: dict[str, int] = {}
+    per_url: dict[str, int] = {}
     pool = list(kept)
     while pool and len(selected) < top_k:
         best, best_score = None, -1e9
         for i in pool:
             dom = domain_of(chunks[i].url)
-            if per_domain.get(dom, 0) >= max_per_domain:
+            if per_domain.get(dom, 0) >= max_per_domain or per_url.get(chunks[i].url, 0) >= max_per_url:
                 continue
             redundancy = 0.0
             if vecs is not None and selected:
@@ -89,4 +99,5 @@ def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_dom
         selected.append(best)
         dom = domain_of(chunks[best].url)
         per_domain[dom] = per_domain.get(dom, 0) + 1
+        per_url[chunks[best].url] = per_url.get(chunks[best].url, 0) + 1
     return [chunks[i].model_copy(update={"score": round(float(base[i]), 4)}) for i in selected]

@@ -37,7 +37,7 @@ build-backend = "setuptools.build_meta"
 include = ["research_engine*"]
 
 [tool.setuptools.package-data]
-research_engine = ["default.toml"]
+research_engine = ["default.toml", "eval_questions.jsonl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
