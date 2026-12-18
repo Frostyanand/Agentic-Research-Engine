@@ -163,11 +163,49 @@ class SearchRouter:
         try:
             res = await asyncio.wait_for(
                 provider.search(query, max_results=max_results, time_range=time_range, focus=focus), timeout)
+        except asyncio.CancelledError:
+            raise  # hedged out by the router: not the provider's fault, no breaker strike
         except BaseException as exc:
             self._record(name, False, f"{type(exc).__name__}: {exc}")
             raise
         self._record(name, True)
         return res
+
+    async def _hedged(self, names, query, max_results, time_range, focus):
+        """Run providers concurrently; after a quorum of hits, give stragglers `settle_s`, then cancel them."""
+        s = self.settings.search
+        quorum = int(s.get("quorum_hits", 8))
+        settle = float(s.get("settle_s", 2.5))
+        cap = float(s.get("max_wait_s", 15))
+        tasks = {asyncio.create_task(self._one(n, query, max_results, time_range, focus)): n for n in names}
+        lists, errors, used = [], {}, []
+        start = time.monotonic()
+        deadline = start + cap
+        quorum_at: float | None = None
+        pending = set(tasks)
+        while pending:
+            now = time.monotonic()
+            limit = deadline if quorum_at is None else min(deadline, quorum_at + settle)
+            if now >= limit:
+                break
+            done, pending = await asyncio.wait(pending, timeout=limit - now, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                name = tasks[t]
+                exc = t.exception()
+                if exc is not None:
+                    errors[name] = f"{type(exc).__name__}: {str(exc)[:200]}" if str(exc) else type(exc).__name__
+                    log.info("search provider %s failed: %s", name, errors[name])
+                else:
+                    used.append(name)
+                    lists.append(t.result())
+            if quorum_at is None and len({h.url for lst in lists for h in lst}) >= quorum:
+                quorum_at = time.monotonic()
+        for t in pending:  # stragglers: cancel and note it (no breaker strike)
+            t.cancel()
+            errors.setdefault(tasks[t], "skipped_slow")
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        return lists, errors, used
 
     async def search(self, query: str, *, max_results: int | None = None, focus: str = "web",
                      time_range: str | None = None, providers: list[str] | None = None) -> SearchResponse:
@@ -178,16 +216,7 @@ class SearchRouter:
             cached = self.cache.get_search(key, self.settings.search.cache_ttl_s)
             if cached:
                 return cached
-        results = await asyncio.gather(*(self._one(n, query, max_results, time_range, focus) for n in names),
-                                       return_exceptions=True)
-        lists, errors, used = [], {}, []
-        for name, res in zip(names, results):
-            if isinstance(res, BaseException):
-                errors[name] = f"{type(res).__name__}: {str(res)[:200]}" if str(res) else type(res).__name__
-                log.info("search provider %s failed: %s", name, errors[name])
-            else:
-                used.append(name)
-                lists.append(res)
+        lists, errors, used = await self._hedged(names, query, max_results, time_range, focus)
         hits = rrf_merge(lists)[: max_results * 2]
         relaxed = relax_query(query)
         if not hits and relaxed and relaxed != query and not getattr(self, "_relaxing", False):
@@ -202,6 +231,7 @@ class SearchRouter:
                 errors.setdefault(k, v)
             used = sorted(set(used) | set(retry.providers_used))
         resp = SearchResponse(query=query, hits=hits, errors=errors, providers_used=used)
-        if self.cache and not errors:  # never cache a degraded result (a provider failed or timed out)
+        degraded = any(v != "skipped_slow" for v in errors.values()) or not hits
+        if self.cache and not degraded:  # never cache a degraded result (a provider failed or timed out)
             self.cache.put_search(key, resp)
         return resp

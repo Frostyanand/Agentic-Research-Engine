@@ -33,8 +33,8 @@ def _sigmoid(x: float) -> float:
 
 
 def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_domain: int = 5, mmr_lambda: float = 0.7,
-                embedder: Embedder | None = None, reranker: Reranker | None = None, candidates: int = 90, max_per_url: int = 3,
-                freshness: bool = False, prefilter: int = 120) -> list[Chunk]:
+                embedder: Embedder | None = None, reranker: Reranker | None = None, candidates: int = 48, max_per_url: int = 3,
+                freshness: bool = False, prefilter: int = 96) -> list[Chunk]:
     if not chunks:
         return []
     q_tokens = tokenize(query)

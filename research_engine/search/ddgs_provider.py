@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 from ..models import SearchHit
 from .base import TIME_RANGES, hit
@@ -18,7 +19,7 @@ class DdgsProvider:
         self.backend = backend
         self.region = region
         self.timeout_s = timeout_s
-        self.budget_s = max(45.0, timeout_s * 4)  # room for its own retries with backoff
+        self.budget_s = max(20.0, timeout_s * 1.5)  # the router hedges around it anyway
 
     def available(self) -> bool:
         return True
@@ -52,7 +53,10 @@ class DdgsProvider:
             return rows
         seen = {r.get("href") or r.get("url") for r in rows}
         errors = 0
+        chain_deadline = time.monotonic() + self.timeout_s  # the whole fallback walk is time-boxed
         for be in self.FALLBACK_CHAIN:
+            if time.monotonic() > chain_deadline:
+                break
             try:
                 extra = self._call(query, max_results, time_range, focus, be)
             except Exception:

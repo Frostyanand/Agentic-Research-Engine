@@ -8,6 +8,11 @@ max_concurrent_jobs = 2
 [search]
 # Per-provider circuit breaker: after `breaker_failures` consecutive failures a provider is skipped for
 # `breaker_cooldown_s` (doubling on repeat, max 15 min) so a throttled engine is not hammered.
+# Hedged fan-out: once `quorum_hits` merged results are in, wait at most `settle_s` for the remaining providers,
+# then cancel them (slow/throttled engines never hold a query hostage). `max_wait_s` caps any query.
+quorum_hits = 8
+settle_s = 2.5
+max_wait_s = 15
 breaker_failures = 3
 breaker_cooldown_s = 60
 # Minimum seconds between calls to the same keyless provider (polite pacing avoids throttling).

@@ -79,3 +79,22 @@ async def test_degraded_result_not_cached(tmp_path):
     await r.search("q")
     again = await r.search("q")
     assert not again.cached and len(ok.calls) == 2
+
+
+async def test_hedged_fanout_cancels_slow_provider():
+    import asyncio as aio
+    import time as tm
+
+    class Slow(FakeSearchProvider):
+        async def search(self, query, **kw):
+            await aio.sleep(30)
+            return []
+
+    fast = FakeSearchProvider("fast", {"*": [(f"https://a{i}.com", "A", "") for i in range(10)]})
+    slow = Slow("slow")
+    r = SearchRouter(load_settings({"search": {"providers": ["fast", "slow"], "quorum_hits": 8, "settle_s": 0.3}}),
+                     None, {"fast": fast, "slow": slow})
+    t = tm.monotonic()
+    resp = await r.search("q")
+    assert tm.monotonic() - t < 2 and len(resp.hits) == 10
+    assert resp.errors == {"slow": "skipped_slow"} and "slow" in r.provider_names()  # no breaker strike
