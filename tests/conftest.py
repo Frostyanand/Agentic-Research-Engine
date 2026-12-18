@@ -11,3 +11,11 @@ def _isolated_workspace(tmp_path, monkeypatch):
         if not os.environ.get("RESEARCH_TEST_KEEP_KEYS"):
             monkeypatch.delenv(env, raising=False)
     yield
+
+
+@pytest.fixture(scope="session")
+def site():
+    from tests.site import SiteServer
+
+    with SiteServer() as s:
+        yield s
