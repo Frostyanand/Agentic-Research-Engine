@@ -19,12 +19,22 @@ def _rrf(rank_lists: list[list[int]], k: int = 60) -> dict[int, float]:
     return out
 
 
+def _fresh_boost(published: str | None) -> float:
+    from .urls import _age_days
+
+    age = _age_days(published)
+    if age is None:
+        return 0.0
+    return 0.2 if age <= 60 else 0.12 if age <= 180 else 0.05 if age <= 365 else -0.05 if age <= 730 else -0.15
+
+
 def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + np.exp(-x))
 
 
 def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_domain: int = 3, mmr_lambda: float = 0.7,
-                embedder: Embedder | None = None, reranker: Reranker | None = None, candidates: int = 60) -> list[Chunk]:
+                embedder: Embedder | None = None, reranker: Reranker | None = None, candidates: int = 60,
+                freshness: bool = False) -> list[Chunk]:
     if not chunks:
         return []
     q_tokens = tokenize(query)
@@ -45,6 +55,8 @@ def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_dom
         if rr is None and bm[i] == 0 and (vecs is None):
             rel *= 0.3
         s = rel + domain_prior(chunks[i].url) * 0.5
+        if freshness:
+            s += _fresh_boost(chunks[i].published)
         if "injection" in chunks[i].flags:
             s *= 0.2
         base[i] = s

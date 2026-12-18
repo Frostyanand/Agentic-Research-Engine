@@ -8,6 +8,9 @@ from ..models import SearchHit
 from .base import TIME_RANGES, hit
 
 
+_SEM = asyncio.Semaphore(3)  # ddgs scrapes public engines: keep concurrency polite to avoid rate limits
+
+
 class DdgsProvider:
     name = "ddgs"
 
@@ -30,7 +33,18 @@ class DdgsProvider:
             return d.text(query, **kwargs) or []
 
     async def search(self, query: str, *, max_results: int, time_range: str | None, focus: str) -> list[SearchHit]:
-        rows = await asyncio.to_thread(self._run, query, max_results, time_range, focus)
+        rows: list[dict] = []
+        for attempt in range(3):
+            try:
+                async with _SEM:
+                    rows = await asyncio.to_thread(self._run, query, max_results, time_range, focus)
+                break
+            except Exception as exc:
+                if "no results" in str(exc).lower() or attempt == 2:
+                    if "no results" in str(exc).lower():
+                        return []
+                    raise
+                await asyncio.sleep(1.5 * (attempt + 1))
         out = []
         for i, r in enumerate(rows):
             url = r.get("href") or r.get("url") or r.get("link")

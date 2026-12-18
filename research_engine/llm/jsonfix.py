@@ -42,8 +42,11 @@ def _balanced(text: str) -> str | None:
             stack.pop()
             if not stack:
                 return text[start : i + 1]
-    if stack:  # truncated output: close what is open
-        return text[start:] + "".join(reversed(stack))
+    if stack:  # truncated output: close an open string, drop a dangling key/comma, close what is open
+        tail = text[start:] + ('"' if in_str else "")
+        tail = re.sub(r',\s*"[^"]*"\s*:?\s*$', "", tail) if not in_str else tail
+        tail = re.sub(r"[,:]\s*$", "", tail)
+        return tail + "".join(reversed(stack))
     return None
 
 

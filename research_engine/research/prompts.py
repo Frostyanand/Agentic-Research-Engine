@@ -12,11 +12,14 @@ def today() -> str:
 
 
 CITE_RULES = (
-    "Citation rules: put the number of the supporting source in square brackets right after each factual sentence, "
+    "Citation rules: put the number of the supporting source in square brackets right after each factual sentence "
+    "AND at the end of every bullet point or table row, "
     "e.g. 'The mirror is 11.3 m wide [2].' Use only source numbers that exist. Cite several like [1][3] when needed. "
     "Never invent facts, numbers, dates, names or URLs that are not in the sources. If the sources do not contain the "
-    "answer, say clearly what could not be found. Prefer the most recent sources when facts changed over time, and "
-    "mention dates when they matter."
+    "answer, say clearly what could not be found. Each source may carry a published date. When sources disagree "
+    "about what is latest, current or newest, trust the most recently published source and official/primary sources "
+    "(the project's own site, docs, filings, official announcements) over older or third-party articles, and mention "
+    "the date. Never present information from an older source as current if a newer source supersedes it."
 )
 
 
@@ -52,9 +55,10 @@ def planner_prompt(question: str, n_sub: int) -> str:
             f"Break it into at most {n_sub} distinct, non-overlapping sub-questions that together fully answer it. "
             "Cover different perspectives (facts and definitions, current state and latest developments, comparisons and "
             "trade-offs, numbers, expert or critical views) where relevant. For each sub-question give 2-3 concise web "
-            "search queries (keywords, not sentences; include the current year for anything time-sensitive) and a "
+            "search queries (3-7 keywords each, not sentences; include the current year for anything time-sensitive) and a "
             "focus. Also give a short report outline (3-6 section titles) and whether the question depends on recent "
-            f"information.\nReturn ONLY JSON: {PLAN_SCHEMA}\n\nQuestion: {question}")
+            f"information. Keep every string short (sub-questions under 25 words, queries 3-7 keywords).\n"
+            f"Return ONLY JSON: {PLAN_SCHEMA}\n\nQuestion: {question}")
 
 
 NOTES_SCHEMA = ('{"notes": [{"claim": str, "sources": [int]}], "answered": bool, "missing": [str], '

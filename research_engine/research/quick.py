@@ -91,10 +91,11 @@ async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sou
     return chunks, results
 
 
-def rank(deps, query: str, chunks: list[Chunk], top_k: int) -> list[Chunk]:
+def rank(deps, query: str, chunks: list[Chunk], top_k: int, freshness: bool | None = None) -> list[Chunk]:
     s = deps.settings.rank
+    fresh = is_time_sensitive(query) if freshness is None else freshness
     return rank_chunks(query, chunks, top_k=top_k, max_per_domain=s.max_per_domain, mmr_lambda=s.mmr_lambda,
-                       embedder=deps.embedder, reranker=deps.reranker)
+                       embedder=deps.embedder, reranker=deps.reranker, freshness=fresh)
 
 
 async def build_context(question: str, *, deps, focus: str = "web", time_range: str | None = None,
@@ -133,7 +134,10 @@ async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str
         verifier = await deps.llm.get("verifier")
     except LLMUnavailable:
         verifier = None
+    t0 = time.monotonic()
     text, report = await verify_citations(text, sources, chunks, verifier, deps.embedder)
+    text, sources = renumber(text, sources)  # drop sources whose only citations failed verification
+    stats = dict(stats, verify_s=round(time.monotonic() - t0, 2))
     warnings = list(warnings or [])
     if not sources:
         warnings.append("no_citations")
@@ -144,13 +148,16 @@ async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str
 
 
 async def quick_answer(question: str, *, deps, messages: list[dict] | None = None, focus: str = "web",
-                       time_range: str | None = None, max_sources: int = 6) -> Answer:
+                       time_range: str | None = None, max_sources: int = 8) -> Answer:
     started = time.monotonic()
     writer = await deps.llm.get("writer")  # raises LLMUnavailable early, before spending on search
     q = await standalone_question(question, messages, writer)
     pack = await build_context(q, deps=deps, focus=focus, time_range=time_range, max_sources=max_sources, max_chunks=12)
+    t0 = time.monotonic()
     text, sources = await write_answer(q, pack.chunks, writer, max_evidence_tokens=_evidence_budget(deps))
-    stats = dict(pack.stats, mode="quick", elapsed_s=round(time.monotonic() - started, 2), llm=writer.name,
+    write_s = round(time.monotonic() - t0, 2)
+    stats = dict(pack.stats, mode="quick", retrieval_s=pack.stats["elapsed_s"], write_s=write_s,
+                 elapsed_s=round(time.monotonic() - started, 2), llm=writer.name,
                  rewritten_question=q if q != question else None)
     return await finalize(question, text, sources, pack.chunks, deps, mode="quick", stats=stats)
 

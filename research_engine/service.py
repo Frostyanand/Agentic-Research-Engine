@@ -65,7 +65,7 @@ class AnswerReq(BaseModel):
     messages: list[dict] | None = None
     focus: Focus = "web"
     time_range: TimeRange = None
-    max_sources: int = Field(6, ge=1, le=20)
+    max_sources: int = Field(8, ge=1, le=20)
 
 
 class ResearchReq(BaseModel):

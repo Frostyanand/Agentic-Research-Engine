@@ -49,6 +49,17 @@ def rrf_merge(result_lists: list[list[SearchHit]], k: int = RRF_K) -> list[Searc
     return sorted(merged.values(), key=lambda h: h.score, reverse=True)
 
 
+def relax_query(query: str, keep: int = 5) -> str | None:
+    """Shorten an over-specific query to its first `keep` content keywords (engines often return nothing for
+    long natural-language queries)."""
+    from ..textutil import tokenize
+
+    words = tokenize(query)
+    if len(words) <= keep:
+        return None
+    return " ".join(words[:keep])
+
+
 def build_providers(settings: Settings) -> dict[str, object]:
     s, keys, t = settings.search, settings.keys, settings.search.timeout_s
     return {
@@ -109,6 +120,18 @@ class SearchRouter:
                 used.append(name)
                 lists.append(res)
         hits = rrf_merge(lists)[: max_results * 2]
+        relaxed = relax_query(query)
+        if not hits and relaxed and relaxed != query and not getattr(self, "_relaxing", False):
+            self._relaxing = True
+            try:
+                retry = await self.search(relaxed, max_results=max_results, focus=focus, time_range=time_range,
+                                          providers=providers)
+            finally:
+                self._relaxing = False
+            hits = retry.hits
+            for k, v in retry.errors.items():
+                errors.setdefault(k, v)
+            used = sorted(set(used) | set(retry.providers_used))
         resp = SearchResponse(query=query, hits=hits, errors=errors, providers_used=used)
         if self.cache:
             self.cache.put_search(key, resp)

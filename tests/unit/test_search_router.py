@@ -63,3 +63,10 @@ async def test_focus_adds_verticals():
     r = SearchRouter(_settings(["p"]), None, {"p": gen, "github": gh})
     assert r.provider_names("code") == ["p", "github"]
     assert r.provider_names("web") == ["p"]
+
+
+async def test_long_query_relaxed_when_no_results():
+    p = FakeSearchProvider("p", lambda q: [] if len(q.split()) > 5 else [("https://a.com", "A", "")])
+    r = SearchRouter(_settings(["p"]), None, {"p": p})
+    resp = await r.search("Firecrawl self-hosted docker compose resource requirements cpu ram concurrency")
+    assert len(resp.hits) == 1 and len(p.calls) == 2

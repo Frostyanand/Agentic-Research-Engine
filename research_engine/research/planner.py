@@ -59,7 +59,7 @@ async def plan(question: str, effort: str, llm) -> Plan:
         return fallback_plan(question)
     try:
         data = await complete_json(llm, [ChatMessage("user", prompts.planner_prompt(question, n_sub))],
-                                   prompts.PLAN_SCHEMA, max_tokens=900)
+                                   prompts.PLAN_SCHEMA, max_tokens=1800)
     except Exception:
         return fallback_plan(question)
     subs = []

@@ -40,3 +40,9 @@ async def test_complete_json_retries_once():
 async def test_complete_json_gives_up():
     with pytest.raises(LLMBadOutput):
         await complete_json(FakeLLM([(".*", "never json")]), [ChatMessage("user", "x")], "{}")
+
+
+def test_truncated_inside_string():
+    raw = '{"sub_questions": [{"question": "A?", "queries": ["a"]}], "outline": ["Intro", "Conclusion: Recommendation for Wo'
+    data = extract_json(raw)
+    assert data["sub_questions"][0]["question"] == "A?" and data["outline"][0] == "Intro"
