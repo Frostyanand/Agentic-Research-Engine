@@ -113,13 +113,16 @@ async def deep_research(question: str, *, deps, depth: str = "auto", focus: str 
     notes = _findings_text(findings, url_num, limit_chars=5000)
     style = "report" if effort != "quick" else "answer"
     text, sources = await write_answer(question, top, writer, notes=notes, style=style, outline=the_plan.outline,
-                                       max_evidence_tokens=_evidence_budget(deps), max_tokens=2400 if style == "report" else 1200)
+                                       max_evidence_tokens=_evidence_budget(deps),
+                                       max_tokens=min(2400, int(deps.settings.llm.local_num_ctx * 0.3)) if style == "report"
+                                       else 1200)
     emit("verify", "verifying citations")
     stats = {"mode": "deep", "effort": effort, "sub_questions": [f.subq.question for f in findings],
              "queries": sum(len(f.queries_run) for f in findings), "pages_fetched": budget.pages,
              "unique_domains": len({s.url.split('/')[2] for s in sources if '//' in s.url}),
              "llm_calls": budget.llm_calls, "elapsed_s": round(time.monotonic() - started, 1), "llm": writer.name,
              "budget": budget.as_dict()}
-    answer = await finalize(question, text, sources, top, deps, mode="deep", stats=stats, warnings=warnings)
+    answer = await finalize(question, text, sources, top, deps, mode="deep", stats=stats, warnings=warnings,
+                            focus=focus, time_sensitive=the_plan.time_sensitive)
     emit("done", "research complete", {"sources": len(answer.sources)})
     return answer

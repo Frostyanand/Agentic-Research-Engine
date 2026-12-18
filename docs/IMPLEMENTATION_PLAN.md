@@ -192,3 +192,19 @@ class LLMRouter: def for_role(self, role: "planner"|"worker"|"writer"|"verifier"
 - [ ] Live: ddgs ≥ 5 hits; each configured provider; fetch Wikipedia (http), python.org downloads ("Python 3."), an SPA through the browser, an arXiv PDF; context for "latest stable Python version" → ≥ 5 chunks from ≥ 3 domains; quick answer through the Core local LLM ("Who created the Python programming language?" → "Guido", ≥ 2 sources, support ≥ 70%); standard deep research < 300 s, ≥ 8 sources from ≥ 4 domains, every `[n]` resolves, unsupported ≤ 20%.
 - [ ] Eval: ~25 questions (lookup facts, multi-hop, freshness) graded by normalized match plus an LLM judge; writes accuracy, support rate and latency p50/p90 to `workspace/evals/<ts>.json`. Ship gate: quick accuracy ≥ 70%, citation support ≥ 80%.
 - [ ] README (architecture, setup, endpoints, MCP config for Claude Code / OpenCode / Gemini CLI, keys, tests, eval results), CHANGELOG; GitHub repo `Frostyanand/Jarvis-Research-Engine` with description and topics; tag `v0.1.0`.
+
+---
+
+## Addendum (approved 2026-12-18): shared model, turn-taking, memory-ready output
+
+### Task 11: Share the master's local model
+- [x] `llm.local_model = "auto"` reads `<fabric>/app/runtime.json` `modes.<master_mode>` (`tag`, `num_ctx`, `models_dir`). Fallback `qwen3.5:9b` @ 8192. Explicit values win. Tests: `tests/unit/test_config.py::test_local_model_follows_master_runtime`, `::test_local_model_fallback_and_explicit`.
+- [x] Acquire with identical `num_ctx` + `models_dir`, the default KV cache and `runtime_preference: "auto"`. "wait" failed Core's warm-worker fast-path mode check. Record `reused`. Test: `tests/unit/test_llm_router.py::test_core_acquire_matches_master_lease_params`.
+- [x] Live: a master-style lease plus a research run leaves exactly one Ollama worker (`GET /v1/leases`). Test: `tests/live/test_live_shared_model.py`.
+- [x] Context budgets scale with `num_ctx` (evidence ≤ 50%, notes block ≤ 45%, report output ≤ 30%) so 8K contexts don't overflow.
+
+### Task 12: Turn-taking on the shared model
+- [x] Priority 30 and `local_concurrency = 1` kept. Documented that the master hands deep research off as an async job and waits. Prompt-cache loss on caller switches is accepted. README states realistic timing: about 300 pages takes about 10–20 min local-only, because serial LLM note calls dominate.
+
+### Task 13: Memory-ready results (no coupling between modules)
+- [x] `Answer`/`ContextPack` gain `result_id` (stable idempotency key), `created_at`, `sources[].fetched_at`, `confidence`, `freshness{ttl_class, ttl_days, as_of, valid_until, time_sensitive}`, and a `memory_event` in the Memory Fabric event shape with `meta.source_url` (so it is classified S3 external). The contract is documented in `docs/API.md` under "Master / memory integration". Tests: `tests/unit/test_export.py`.

@@ -44,7 +44,8 @@ class LLMRouter:
         if backends is None:
             backends = {
                 "local": CoreOllamaClient(core_url=s.core_url, model=s.local_model, domain=s.local_domain,
-                                          num_ctx=s.local_num_ctx, priority=s.local_priority, timeout_s=s.timeout_s),
+                                          num_ctx=s.local_num_ctx, priority=s.local_priority, timeout_s=s.timeout_s,
+                                          models_dir=s.get("local_models_dir", "")),
                 "cloud": OpenAICompatClient(base_url=s.cloud_url, model=s.cloud_model, api_key=s.cloud_api_key,
                                             timeout_s=s.timeout_s),
             }

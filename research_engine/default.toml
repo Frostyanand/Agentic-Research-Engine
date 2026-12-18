@@ -45,9 +45,15 @@ mmr_lambda = 0.7
 [llm]
 mode = "auto"             # auto | local | cloud
 core_url = "http://127.0.0.1:11440"
-local_model = "qwen3.5:9b"
+# "auto" = use the master agent's exact model, num_ctx and models_dir from <fabric>/app/runtime.json
+# (modes.<master_mode>), so Core's warm-worker reuse hands us the master's Ollama instance instead of loading a
+# second copy (two 9B copies do not fit 6 GB VRAM). Set explicit values to override.
+local_model = "auto"
+master_mode = "command"
+local_models_dir = ""     # absolute or fabric-relative; empty = from runtime.json, else Core resolves local_domain
 local_domain = "agentic-coding"
-local_num_ctx = 16384
+local_num_ctx = 0         # 0 = from runtime.json (fallback 8192)
+fallback_model = "qwen3.5:9b"
 local_priority = 30
 cloud_url = "http://127.0.0.1:11437"
 cloud_model = "auto"

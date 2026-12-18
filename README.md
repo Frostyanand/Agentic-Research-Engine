@@ -66,7 +66,7 @@ Try it from the CLI (in-process, no service needed):
 |---|---|
 | `web_answer` | Most factual or current questions: one search round and a cited answer (~20–80 s with a local 9B model) |
 | `web_context` | Ranked evidence passages with numbered sources, for agents that write the answer themselves. No LLM needed, ~10–25 s |
-| `deep_research` | Comparisons, reports, multi-part questions: plan, parallel research, reflect, cited report (3–15 min) |
+| `deep_research` | Comparisons, reports, multi-part questions: plan, parallel research, reflect, cited report (5–20 min local-only) |
 | `research_status` | Poll a deep research job |
 | `web_search` / `web_fetch` / `web_crawl` | Manual browsing: merged search results, clean page/PDF text, same-site crawl |
 
@@ -82,11 +82,17 @@ See [docs/API.md](docs/API.md). Key endpoints: `/v1/context`, `/v1/answer`, `/v1
 curl.exe -s http://127.0.0.1:11470/v1/answer -H "Content-Type: application/json" -d '{\"question\":\"latest Ubuntu LTS version\"}'
 ```
 
+### Storing results in Jarvis memory
+Every answer and context pack carries a stable `result_id`, sources with `fetched_at`, a `confidence`, a freshness hint (`ttl_class` / `valid_until`) and a ready `memory_event` the master can POST to the Memory Fabric unchanged. The two modules never call each other. See [docs/API.md](docs/API.md#master--memory-integration).
+
 ### Registering in Jarvis-Automation-Fabric
 Add the object in [jarvis_module.json](jarvis_module.json) to the `modules` array of `modules/modules.json`. Core then supervises it (`on_demand`, idle eviction after 10 min). It is reachable at `http://127.0.0.1:11440/modules/research-engine/...`.
 
+### What to expect for speed (local-only)
+Fetching and ranking are fast: tens of pages in seconds, CPU-only. The bottleneck is the local LLM. Note-taking, reflection, writing and verification calls run one at a time on the single shared 9B model. A standard deep run (~25–40 pages) takes about 5–8 min. A ~300-page deep run takes about **10–20 min** local-only. With the cloud-router healthy, planner/writer calls move to the cloud and runs get much faster.
+
 ## LLM backends
-- **local** (default for worker/verifier steps): leases `qwen3.5:9b` from Jarvis Core (`/v1/runtime/acquire`, priority 30, so live voice always wins), then calls Ollama `/api/chat`.
+- **local** (default for worker/verifier steps): leases **the master agent's own model** from Jarvis Core. By default it reads `app/runtime.json`, e.g. `ornith-uncensored:9b` @ 8192 ctx; outside the fabric it falls back to `qwen3.5:9b`. It requests priority 30, so the master and live voice always win. It uses the same `num_ctx` and `models_dir` so Core reuses the master's warm Ollama worker instead of loading a second copy. See [docs/API.md](docs/API.md#sharing-the-local-model-with-the-master-6-gb-vram).
 - **cloud** (preferred for planner/writer when healthy): any OpenAI-compatible endpoint, by default the Jarvis cloud-router at `:11437`.
 - `llm.mode = auto | local | cloud` and per-role preferences live in config. With no LLM reachable, search, fetch and context still work, and `/v1/answer` returns the evidence pack with HTTP 503.
 

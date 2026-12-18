@@ -73,3 +73,21 @@ async def test_openai_compat_retries_without_response_format():
     assert await c.complete([ChatMessage("user", "x")], json_mode=True) == '{"a":1}'
     assert route.call_count == 2
     await c.close()
+
+
+@respx.mock
+async def test_core_acquire_matches_master_lease_params():
+    import json
+
+    acq = respx.post("http://core.test/v1/runtime/acquire").mock(
+        return_value=httpx.Response(200, json={"lease_id": "L2", "reused": True, "endpoint_url": "http://o.test"}))
+    respx.post("http://o.test/api/chat").mock(return_value=httpx.Response(200, json={"message": {"content": "ok"}}))
+    c = CoreOllamaClient(core_url="http://core.test", model="ornith-uncensored:9b", num_ctx=8192,
+                         models_dir="C:/J/modules/Portable_Agentic-dev-kit/models")
+    await c.complete([ChatMessage("user", "hi")])
+    body = json.loads(acq.calls.last.request.content)
+    assert body["runtime_preference"] == "auto" and body["num_ctx"] == 8192 and body["priority"] == 30
+    assert body["models_dir"].endswith("models") and "kv_cache_type" not in body
+    assert c.reused is True
+    c.lease_id = None
+    await c.close()

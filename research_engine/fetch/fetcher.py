@@ -19,6 +19,12 @@ from .robots import Robots
 _BLOCKED_STATUS = {401, 403, 429, 503}
 
 
+def _now() -> str:
+    import datetime as dt
+
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
 class Fetcher:
     def __init__(self, settings: Settings, cache: Cache | None = None, http: HttpFetcher | None = None,
                  browser: BrowserPool | None = None):
@@ -120,6 +126,8 @@ class Fetcher:
                 res = await self._fetch_uncached(url, render, max_chars)
             except Exception as exc:  # never let one page kill a research run
                 res = FetchResult(url=url, final_url=url, ok=False, error=f"{type(exc).__name__}: {str(exc)[:160]}")
+        if not res.fetched_at:
+            res.fetched_at = _now()
         if self.cache and res.ok:
             self.cache.put_page(res)
         return res

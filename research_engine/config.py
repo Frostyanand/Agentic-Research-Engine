@@ -91,6 +91,32 @@ def _env_layer(data: dict) -> None:
             data.setdefault("keys", {})[key] = os.environ[env]
 
 
+def _resolve_local_model(data: dict) -> None:
+    """Fill llm.local_model / local_num_ctx / local_models_dir from the master's app/runtime.json when set to auto."""
+    import json
+
+    llm = data.setdefault("llm", {})
+    want_model = llm.get("local_model", "auto") in ("", "auto")
+    want_ctx = not llm.get("local_num_ctx")
+    mode = {}
+    root = paths.fabric_root()
+    if root and (want_model or want_ctx or not llm.get("local_models_dir")):
+        try:
+            rt = json.loads((root / "app" / "runtime.json").read_text(encoding="utf-8"))
+            mode = (rt.get("modes") or {}).get(llm.get("master_mode", "command"), {}) or {}
+        except (OSError, ValueError):
+            mode = {}
+    if want_model:
+        llm["local_model"] = mode.get("tag") or llm.get("fallback_model", "qwen3.5:9b")
+        llm["local_model_source"] = "app/runtime.json" if mode.get("tag") else "fallback"
+    if want_ctx:
+        llm["local_num_ctx"] = int(mode.get("num_ctx") or 8192)
+    if not llm.get("local_models_dir") and mode.get("models_dir") and root:
+        llm["local_models_dir"] = str((root / mode["models_dir"]).resolve())
+    elif llm.get("local_models_dir") and root and not os.path.isabs(llm["local_models_dir"]):
+        llm["local_models_dir"] = str((root / llm["local_models_dir"]).resolve())
+
+
 def load_settings(overrides: dict | None = None) -> Settings:
     text = resources.files("research_engine").joinpath("default.toml").read_text(encoding="utf-8")
     data = tomllib.loads(text)
@@ -100,4 +126,5 @@ def load_settings(overrides: dict | None = None) -> Settings:
     _env_layer(data)
     if overrides:
         _deep_merge(data, copy.deepcopy(overrides))
+    _resolve_local_model(data)
     return Settings(data)

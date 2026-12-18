@@ -53,7 +53,7 @@ async def _extract_notes(subq: SubQ, run: RunContext, chunks: list[Chunk]) -> tu
     except LLMUnavailable:
         return [Note(c.text[:300], [c.url]) for c in chunks[:5]], False, [], []
     sources, groups = number_sources(chunks)
-    block = sources_block(sources, groups, 5000)
+    block = sources_block(sources, groups, int(min(5000, run.deps.settings.llm.local_num_ctx * 0.45)))
     run.budget.spend_llm()
     try:
         data = await complete_json(llm, [ChatMessage("user", prompts.notes_prompt(subq.question, run.question, block))],

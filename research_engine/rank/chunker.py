@@ -73,7 +73,8 @@ def chunk_document(doc: FetchResult, target_tokens: int = 350, overlap_tokens: i
         text = prefix + body
         flags = ["injection"] if injection_score(body) >= 0.5 else []
         chunks.append(Chunk(id=f"{base}-{len(chunks)}", url=doc.final_url or doc.url, title=doc.title, text=text,
-                            position=len(chunks), published=doc.published, flags=flags))
+                            position=len(chunks), published=doc.published,
+                            fetched_at=doc.fetched_at, flags=flags))
         words = cur.split()
         prev_tail = " ".join(words[-overlap_tokens * 3 // 4:]) if overlap_tokens and len(words) > overlap_tokens else ""
         cur = ""

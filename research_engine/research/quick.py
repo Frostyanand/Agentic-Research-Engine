@@ -17,6 +17,7 @@ from ..search.router import rrf_merge
 from ..textutil import tokenize
 from . import prompts
 from .citations import renumber, verify_citations
+from .export import stamp_answer, stamp_context
 from .writer import number_sources, write_answer
 
 TIME_CUE = re.compile(r"\b(latest|newest|current(ly)?|today|now|recent(ly)?|this (week|month|year)|upcoming|"
@@ -111,7 +112,8 @@ async def build_context(question: str, *, deps, focus: str = "web", time_range: 
              "pages_ok": sum(r.ok for r in results), "chunks_considered": len(chunks), "chunks": len(top),
              "elapsed_s": round(time.monotonic() - started, 2),
              "fetch_errors": {r.url: r.error for r in results if not r.ok}}
-    return ContextPack(question=question, queries=queries, chunks=top, sources=sources, stats=stats, errors=errors)
+    pack = ContextPack(question=question, queries=queries, chunks=top, sources=sources, stats=stats, errors=errors)
+    return stamp_context(pack, focus=focus, time_sensitive=is_time_sensitive(question))
 
 
 async def standalone_question(question: str, messages: list[dict] | None, llm) -> str:
@@ -128,7 +130,7 @@ async def standalone_question(question: str, messages: list[dict] | None, llm) -
 
 
 async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str, stats: dict,
-                   warnings: list[str] | None = None) -> Answer:
+                   warnings: list[str] | None = None, focus: str = "web", time_sensitive: bool | None = None) -> Answer:
     text, sources = renumber(text, sources)
     try:
         verifier = await deps.llm.get("verifier")
@@ -143,8 +145,10 @@ async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str
         warnings.append("no_citations")
     if report.get("unsupported"):
         warnings.append(f"{report['unsupported']} claim(s) failed citation verification and were marked unverified")
-    return Answer(question=question, answer=text, sources=sources, mode=mode, stats=stats, citation_report=report,
-                  warnings=warnings)
+    ans = Answer(question=question, answer=text, sources=sources, mode=mode, stats=stats, citation_report=report,
+                 warnings=warnings)
+    ts = is_time_sensitive(question) if time_sensitive is None else time_sensitive
+    return stamp_answer(ans, focus=focus, time_sensitive=ts)
 
 
 async def quick_answer(question: str, *, deps, messages: list[dict] | None = None, focus: str = "web",
@@ -159,8 +163,9 @@ async def quick_answer(question: str, *, deps, messages: list[dict] | None = Non
     stats = dict(pack.stats, mode="quick", retrieval_s=pack.stats["elapsed_s"], write_s=write_s,
                  elapsed_s=round(time.monotonic() - started, 2), llm=writer.name,
                  rewritten_question=q if q != question else None)
-    return await finalize(question, text, sources, pack.chunks, deps, mode="quick", stats=stats)
+    return await finalize(question, text, sources, pack.chunks, deps, mode="quick", stats=stats, focus=focus)
 
 
 def _evidence_budget(deps) -> int:
-    return int(min(12000, deps.settings.llm.local_num_ctx * 0.55))
+    """Evidence tokens that fit the smallest context we may run on (local model) next to prompt + output."""
+    return int(min(12000, max(2500, deps.settings.llm.local_num_ctx * 0.5)))

@@ -16,7 +16,8 @@ def number_sources(chunks: list[Chunk]) -> tuple[list[Source], dict[str, list[Ch
         groups.setdefault(c.url, []).append(c)
     sources = []
     for i, (url, cs) in enumerate(groups.items(), 1):
-        sources.append(Source(n=i, url=url, title=cs[0].title, quote=cs[0].text[:300], published=cs[0].published))
+        sources.append(Source(n=i, url=url, title=cs[0].title, quote=cs[0].text[:300], published=cs[0].published,
+                              fetched_at=cs[0].fetched_at))
     return sources, groups
 
 
