@@ -135,14 +135,21 @@ async def build_context(question: str, *, deps, focus: str = "web", time_range: 
                         max_sources: int = 8, max_chunks: int = 12, render: str | None = None) -> ContextPack:
     started = time.monotonic()
     queries = query_variants(question)
+    t = time.monotonic()
     hits, errors, _ = await search_many(deps, queries, focus=focus, time_range=time_range)
+    search_s = time.monotonic() - t
+    t = time.monotonic()
     chunks, results = await gather_evidence(deps, question, hits, max_sources=max_sources, render=render,
                                             freshness=is_time_sensitive(question))
+    fetch_s = time.monotonic() - t
+    t = time.monotonic()
     top = await asyncio.to_thread(rank, deps, question, chunks, max_chunks)
+    rank_s = time.monotonic() - t
     sources, _ = number_sources(top)
     stats = {"queries": len(queries), "hits": len(hits), "pages_fetched": len(results),
              "pages_ok": sum(r.ok for r in results), "chunks_considered": len(chunks), "chunks": len(top),
              "elapsed_s": round(time.monotonic() - started, 2),
+             "timing_s": {"search": round(search_s, 2), "fetch": round(fetch_s, 2), "rank": round(rank_s, 2)},
              "fetch_errors": {r.url: r.error for r in results if not r.ok}}
     pack = ContextPack(question=question, queries=queries, chunks=top, sources=sources, stats=stats, errors=errors)
     return stamp_context(pack, focus=focus, time_sensitive=is_time_sensitive(question))
