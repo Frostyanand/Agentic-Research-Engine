@@ -1,0 +1,12 @@
+.venv/
+.uv-cache/
+.python/
+.browsers/
+.models/
+workspace/
+logs/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/

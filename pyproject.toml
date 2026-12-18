@@ -1,0 +1,57 @@
+[project]
+name = "research-engine"
+version = "0.1.0"
+description = "Jarvis Research Engine - live web search, scraping, cited answers and deep research for local and cloud agents"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2.7",
+  "httpx>=0.27",
+  "curl_cffi>=0.7",
+  "patchright>=1.49",
+  "trafilatura>=2.0",
+  "pypdf>=5.0",
+  "ddgs>=9.0",
+  "fastembed>=0.5",
+  "numpy>=1.26",
+  "charset-normalizer>=3.3",
+  "sse-starlette>=2",
+  "mcp>=1.2,<2",
+  "tzdata",
+]
+
+[project.scripts]
+research-engine = "research_engine.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "respx>=0.21", "ruff>=0.6"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["research_engine*"]
+
+[tool.setuptools.package-data]
+research_engine = ["default.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "unit: fast isolated tests",
+  "integration: multi-component tests with local fixtures",
+  "e2e: end to end through HTTP / MCP",
+  "live: hits the real internet and/or real LLMs",
+  "eval: evaluation runs",
+]
+addopts = "-m 'not live and not eval' -p no:cacheprovider"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"

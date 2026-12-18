@@ -1,0 +1,78 @@
+# Jarvis Research Engine defaults. Override in <workspace>/config.toml or env RESEARCH_<SECTION>__<KEY>.
+
+[service]
+host = "127.0.0.1"
+port = 11470
+max_concurrent_jobs = 2
+
+[search]
+# General providers, tried together and merged with reciprocal rank fusion.
+# Keyed providers (brave, tavily, exa, serper, jina) join automatically when their key is set.
+providers = ["ddgs", "searxng", "brave", "tavily", "exa", "serper", "jina"]
+searxng_url = ""          # e.g. http://127.0.0.1:8888
+ddgs_backend = "auto"     # ddgs metasearch backends: auto | "bing,brave,duckduckgo,google,mojeek,wikipedia"
+region = "us-en"
+timeout_s = 12
+cache_ttl_s = 3600
+max_results = 10
+
+[fetch]
+respect_robots = true
+user_agent_name = "JarvisResearchBot"
+timeout_s = 15
+max_bytes = 5_000_000
+max_redirects = 5
+global_concurrency = 16
+per_domain_concurrency = 2
+browser_concurrency = 3
+browser_idle_close_s = 120
+browser_wait_ms = 8000
+render = "auto"           # auto | never | always
+pdf_max_pages = 40
+cache_ttl_s = 86400
+max_chars = 60000
+
+[rank]
+embed_model = "BAAI/bge-small-en-v1.5"
+rerank_model = "Xenova/ms-marco-MiniLM-L-6-v2"
+use_embeddings = true
+use_reranker = true
+chunk_tokens = 350
+chunk_overlap = 50
+max_per_domain = 3
+mmr_lambda = 0.7
+
+[llm]
+mode = "auto"             # auto | local | cloud
+core_url = "http://127.0.0.1:11440"
+local_model = "qwen3.5:9b"
+local_domain = "agentic-coding"
+local_num_ctx = 16384
+local_priority = 30
+cloud_url = "http://127.0.0.1:11437"
+cloud_model = "auto"
+cloud_api_key = ""
+local_concurrency = 1
+cloud_concurrency = 4
+timeout_s = 240
+health_cache_s = 30
+
+[llm.roles]
+# Which backend each role prefers in auto mode. "cloud" = cloud first, then local; "local" = local first.
+planner = "cloud"
+writer = "cloud"
+worker = "local"
+verifier = "local"
+
+[research]
+parallel_workers = 3
+max_pages_cap = 300
+writer_chunks = 14
+support_threshold = 0.35
+
+[keys]
+brave = ""
+tavily = ""
+exa = ""
+serper = ""
+jina = ""
