@@ -65,7 +65,7 @@ cloud_url = "auto"        # auto = <fabric>/modules/cloud-router/logs/cloud_rout
 cloud_model = "auto"
 cloud_api_key = ""
 local_concurrency = 1
-cloud_concurrency = 4
+cloud_concurrency = 8
 timeout_s = 240
 health_cache_s = 60
 failed_backoff_s = 120    # after a backend errors, skip it this long before trying it again

@@ -1,3 +1,4 @@
+import time
 
 import httpx
 import pytest
@@ -61,3 +62,11 @@ def test_research_wait_and_cancel(api):
                       timeout=120).json()
     assert done["state"] == "done" and done["result"]["answer"]
     assert httpx.get(api.base + "/v1/jobs/nope", timeout=10).status_code == 404
+
+
+def test_health_is_fast_and_status_detailed(api):
+    t = time.monotonic()
+    h = httpx.get(api.base + "/health", timeout=5).json()
+    assert time.monotonic() - t < 0.5 and h["ok"] and "jobs_running" in h
+    st = httpx.get(api.base + "/v1/status", timeout=30).json()
+    assert "search" in st and "fake" in st["search"] and "jobs" in st

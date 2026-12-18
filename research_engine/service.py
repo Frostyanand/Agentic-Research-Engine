@@ -18,6 +18,7 @@ from sse_starlette.sse import EventSourceResponse
 from . import __version__
 from .crawl import crawl
 from .deps import Deps
+from .core_activity import CoreActivityLease
 from .jobs import JobManager
 from .llm.router import LLMUnavailable
 from .research.orchestrator import deep_research
@@ -79,6 +80,15 @@ class ResearchReq(BaseModel):
     wait_seconds: float = Field(600, ge=1, le=3600)
 
 
+async def _refresh_llm_status(d: Deps, state: dict) -> None:
+    while True:
+        try:
+            state["llm_status"] = await asyncio.wait_for(d.llm.status(), 60)
+        except Exception:
+            pass
+        await asyncio.sleep(60)
+
+
 def create_app(deps: Deps | None = None) -> FastAPI:
     state: dict = {}
 
@@ -86,9 +96,15 @@ def create_app(deps: Deps | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         d = deps or Deps.create()
         state["deps"] = d
-        state["jobs"] = JobManager(d.cache, d.settings.service.max_concurrent_jobs)
+        activity = CoreActivityLease(d.settings.llm.core_url, enabled=deps is None)
+        state["activity"] = activity
+        state["jobs"] = JobManager(d.cache, d.settings.service.max_concurrent_jobs, activity=activity)
+        state["llm_status"] = {}
+        refresher = asyncio.create_task(_refresh_llm_status(d, state))
         yield
+        refresher.cancel()
         await state["jobs"].shutdown()
+        await activity.close()
         if deps is None:
             await d.close()
 
@@ -99,16 +115,33 @@ def create_app(deps: Deps | None = None) -> FastAPI:
 
     @app.get("/health")
     async def health():
+        """Fast liveness for Jarvis Core (its checks time out after ~0.5-1 s): no network probes here.
+        LLM status is the last value from a background refresher; full detail is at /v1/status."""
+        d = D()
+        jobs: JobManager = state["jobs"]
+        return {"ok": True, "version": __version__, "llm": state.get("llm_status", {}),
+                "providers": [n for n, ok in d.search.status().items() if ok],
+                "browser": d.fetcher.browser.state,
+                "jobs_running": sum(1 for j in jobs.jobs.values() if j.state == "running")}
+
+    @app.get("/v1/status")
+    async def status():
         d = D()
         try:
-            llm = await asyncio.wait_for(d.llm.status(), 40)
+            llm = await asyncio.wait_for(d.llm.status(), 60)
+            state["llm_status"] = llm
         except Exception:
-            llm = {}
+            llm = state.get("llm_status", {})
         return {"ok": True, "version": __version__, "llm": llm,
-                "providers": [n for n, ok in d.search.status().items() if ok],
-                "browser": d.fetcher.browser.state, "cache": d.cache.stats(),
+                "llm_models": {"local": d.settings.llm.local_model, "cloud_url": d.settings.llm.cloud_url,
+                               "cloud_models": d.settings.llm.get("cloud_models").as_dict()
+                               if d.settings.llm.get("cloud_models") else {}},
+                "search": d.search.health(), "browser": d.fetcher.browser.state, "cache": d.cache.stats(),
                 "ranking": {"embedder": bool(d.embedder and d.embedder.enabled),
-                            "reranker": bool(d.reranker and d.reranker.enabled)}}
+                            "reranker": bool(d.reranker and d.reranker.enabled)},
+                "core_activity_lease": state["activity"].lease_id,
+                "jobs": {s: sum(1 for j in state["jobs"].jobs.values() if j.state == s)
+                         for s in ("queued", "running", "done", "error", "cancelled")}}
 
     @app.post("/v1/search")
     async def search(req: SearchReq):

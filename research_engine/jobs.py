@@ -10,8 +10,9 @@ from .models import Event, JobStatus
 
 
 class JobManager:
-    def __init__(self, cache=None, max_concurrent: int = 2, keep_events: int = 200):
+    def __init__(self, cache=None, max_concurrent: int = 2, keep_events: int = 200, activity=None):
         self.cache = cache
+        self.activity = activity  # CoreActivityLease (or None): keeps Core from evicting us mid-job
         self._sem = asyncio.Semaphore(max_concurrent)
         self.jobs: dict[str, JobStatus] = {}
         self._tasks: dict[str, asyncio.Task] = {}
@@ -61,7 +62,13 @@ class JobManager:
                     raise asyncio.CancelledError()
                 job.state = "running"
                 emit("start", f"{job.kind} started")
-                job.result = await factory(emit, self._cancel[job_id])
+                if self.activity:
+                    await self.activity.job_started()
+                try:
+                    job.result = await factory(emit, self._cancel[job_id])
+                finally:
+                    if self.activity:
+                        await asyncio.shield(self.activity.job_finished())
                 job.state = "done"
                 job.progress = 1.0
         except asyncio.CancelledError:
