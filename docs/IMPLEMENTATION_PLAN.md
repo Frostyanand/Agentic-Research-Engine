@@ -191,7 +191,7 @@ class LLMRouter: def for_role(self, role: "planner"|"worker"|"writer"|"verifier"
 **Files:** `tests/live/*.py` (marker `live`), `evals/questions.jsonl`, `evals/run_eval.py`, `README.md`, `CHANGELOG.md`
 - [ ] Live: ddgs ≥ 5 hits; each configured provider; fetch Wikipedia (http), python.org downloads ("Python 3."), an SPA through the browser, an arXiv PDF; context for "latest stable Python version" → ≥ 5 chunks from ≥ 3 domains; quick answer through the Core local LLM ("Who created the Python programming language?" → "Guido", ≥ 2 sources, support ≥ 70%); standard deep research < 300 s, ≥ 8 sources from ≥ 4 domains, every `[n]` resolves, unsupported ≤ 20%.
 - [ ] Eval: ~25 questions (lookup facts, multi-hop, freshness) graded by normalized match plus an LLM judge; writes accuracy, support rate and latency p50/p90 to `workspace/evals/<ts>.json`. Ship gate: quick accuracy ≥ 70%, citation support ≥ 80%.
-- [ ] README (architecture, setup, endpoints, MCP config for Claude Code / OpenCode / Gemini CLI, keys, tests, eval results), CHANGELOG; GitHub repo `Frostyanand/Jarvis-Research-Engine` with description and topics; tag `v0.1.0`.
+- [ ] README (architecture, setup, endpoints, MCP config for Claude Code / OpenCode / Gemini CLI, keys, tests, eval results), CHANGELOG; GitHub repo `Frostyanand/Agentic-Research-Engine` with description and topics; tag `v0.1.0`.
 
 ---
 

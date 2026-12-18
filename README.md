@@ -1,4 +1,4 @@
-# Jarvis Research Engine
+# Agentic Research Engine
 
 **Live web search, scraping, cited answers and deep research for local and cloud AI agents.**
 
