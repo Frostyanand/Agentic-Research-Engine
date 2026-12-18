@@ -25,7 +25,7 @@ def _fresh_boost(published: str | None) -> float:
     age = _age_days(published)
     if age is None:
         return 0.0
-    return 0.2 if age <= 60 else 0.12 if age <= 180 else 0.05 if age <= 365 else -0.05 if age <= 730 else -0.15
+    return 0.1 if age <= 60 else 0.06 if age <= 180 else 0.03 if age <= 365 else -0.04 if age <= 730 else -0.1
 
 
 def _sigmoid(x: float) -> float:

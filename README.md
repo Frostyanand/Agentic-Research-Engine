@@ -116,7 +116,17 @@ Keys are never logged or returned by the API.
 The offline suite covers: provider parsers, RRF merge, provider failures, caching, the JS-only page rendered by real Chromium, PDF, robots, 404, a 10 MB page, a slow-drip timeout, wrong charset headers, redirect loops, binary content, prompt-injection pages, malformed or truncated LLM JSON, invented citation numbers, budget exhaustion, cancellation, SSE, the 503 fallback, and all 7 MCP tools over stdio.
 
 ## Results (2026-12-18, laptop: i7-13700HX, RTX 4050 6 GB, local `qwen3.5:9b`, keyless search only)
-EVAL_RESULTS_PLACEHOLDER
+24 known-answer questions: 18 lookup facts, 3 multi-hop, and 3 freshness questions whose answers changed in 2026. Reports are in `<workspace>/evals/`.
+
+| Mode | Accuracy | Citation support | Latency p50 / p90 |
+|---|---|---|---|
+| `context` (no LLM, one search round) | **95%** single-hop (20/21). Multi-hop 0/3 by design: there is no LLM to chain lookups | – | 14 s / 18 s |
+| `quick` (local LLM, + follow-up round) | **100%** (24/24): facts 18/18, multi-hop 3/3, fresh 3/3 | **94%** of cited claims verified | 32 s / 66 s |
+| `deep` (standard, local LLM) | Comparison report: 8 sources across 10 domains, 25 pages read | 21/21 claims verified | ~7 min |
+
+Freshness check: asked for "the latest stable Python", the engine answered **3.15.0**, citing python.org's release page. It noted that third-party articles still calling 3.14 the latest are out of date.
+
+**Gates** (enforced by `eval`): context single-hop hit rate ≥ 85%, quick accuracy ≥ 75%, citation support ≥ 80%.
 
 ## License
 MIT

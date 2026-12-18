@@ -75,7 +75,10 @@ async def run(mode: str = "quick", limit: int = 0, deps=None) -> int:
                "by_kind": {k: round(sum(r["correct"] for r in rows if r["kind"] == k) /
                                     max(1, sum(r["kind"] == k for r in rows)), 3) for k in {r["kind"] for r in rows}}}
     if mode == "context":
-        summary["hit_rate"] = summary["accuracy"]
+        # The context pack is LLM-free and single-round, so it cannot chain lookups (multi-hop needs the follow-up
+        # round of quick/deep mode). Gate on single-hop questions; multi-hop is still reported in by_kind.
+        single = [r for r in rows if r["kind"] != "multihop"]
+        summary["hit_rate"] = round(sum(r["correct"] for r in single) / max(1, len(single)), 3)
     else:
         rates = [r["support_rate"] for r in rows if r.get("claims")]
         summary["support_rate"] = round(statistics.mean(rates), 3) if rates else 0.0

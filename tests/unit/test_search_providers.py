@@ -27,6 +27,7 @@ def test_parsers():
     assert JinaProvider.parse(load("jina.json"))[0].snippet == "delta"
     wk = WikipediaProvider().parse(load("wikipedia.json"))[0]
     assert wk.url == "https://en.wikipedia.org/wiki/Python_(programming_language)" and "<span" not in wk.snippet
+    assert wk.published is None  # last-edit timestamps must not count as publication dates
     assert GithubProvider().parse(load("github.json"))[0].title == "unclecode/crawl4ai"
     hn = HackerNewsProvider().parse(load("hn.json"))[0]
     assert hn.url == "https://news.ycombinator.com/item?id=42" and hn.snippet == "hello"
@@ -57,3 +58,37 @@ async def test_tavily_and_searxng_http():
     respx.get("http://sx.local/search").mock(return_value=httpx.Response(200, json=load("searxng.json")))
     assert (await TavilyProvider("k").search("q", max_results=5, time_range=None, focus="news"))[0].url == "https://a.com/x"
     assert (await SearxngProvider("http://sx.local").search("q", max_results=5, time_range="day", focus="web"))
+
+
+def test_ddgs_fallback_chain(monkeypatch):
+    from research_engine.search.ddgs_provider import DdgsProvider
+
+    p = DdgsProvider()
+    calls = []
+
+    def fake_call(query, max_results, time_range, focus, backend):
+        calls.append(backend)
+        if backend == "auto":
+            return [{"href": "https://a.com", "title": "A"}]
+        if backend == "google":
+            raise RuntimeError("blocked")
+        return [{"href": f"https://{backend}.com/{i}", "title": backend} for i in range(4)]
+
+    monkeypatch.setattr(p, "_call", fake_call)
+    rows = p._run("q", 8, None, "web")
+    assert calls[:3] == ["auto", "google", "bing"] and len(rows) >= 8
+    assert len({r["href"] for r in rows}) == len(rows)
+
+
+def test_ddgs_auto_exception_falls_through(monkeypatch):
+    from research_engine.search.ddgs_provider import DdgsProvider
+
+    p = DdgsProvider()
+
+    def fake_call(query, max_results, time_range, focus, backend):
+        if backend == "auto":
+            raise RuntimeError("ConnectError startpage")
+        return [{"href": f"https://{backend}.com", "title": backend}]
+
+    monkeypatch.setattr(p, "_call", fake_call)
+    assert len(p._run("q", 5, None, "web")) == 5

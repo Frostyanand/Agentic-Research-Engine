@@ -24,7 +24,8 @@ class WikipediaProvider:
     def parse(self, data: dict) -> list[SearchHit]:
         rows = (data.get("query") or {}).get("search", [])
         return [hit(f"https://{self.lang}.wikipedia.org/wiki/{r['title'].replace(' ', '_')}", r["title"],
-                    _TAG.sub("", r.get("snippet", "")), self.name, i + 1, r.get("timestamp")) for i, r in enumerate(rows)]
+                    _TAG.sub("", r.get("snippet", "")), self.name, i + 1, None)  # timestamp = last edit, not a
+                for i, r in enumerate(rows)]                                     # publication date: never boost it
 
     async def search(self, query, *, max_results, time_range, focus):
         params = {"action": "query", "list": "search", "srsearch": query, "format": "json", "srlimit": max_results}
