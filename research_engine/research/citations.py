@@ -15,12 +15,30 @@ CITE = re.compile(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]")
 _SENT_SPLIT = re.compile(r"(?<=[.!?])(?:\s*\[\d[\d,;\s]*\])*\s+(?=[A-Z0-9*\-\"'(])")
 
 
+_ALT_CITES = [
+    (re.compile(r"【\s*(\d{1,3})(?:\s*†[^】]*)?\s*】"), r"[\1]"),        # gpt-oss: 【2†L1-L4】
+    (re.compile(r"\[(\d{1,3})\s*†[^\]]*\]"), r"[\1]"),                 # [2†source]
+    (re.compile(r"\[\^(\d{1,3})\]"), r"[\1]"),                          # footnote style [^2]
+    (re.compile(r"\[(?:source|src|ref)\s*#?\s*(\d{1,3})\]", re.I), r"[\1]"),  # [source 2]
+    (re.compile(r"\[(\d{1,3})\s*[-–]\s*(\d{1,3})\]"), lambda m: "".join(  # ranges [2-4]
+        f"[{n}]" for n in range(int(m.group(1)), min(int(m.group(2)), int(m.group(1)) + 6) + 1))),
+]
+
+
+def normalize_citations(text: str) -> str:
+    """Rewrite the citation styles different models use into plain [n] markers."""
+    for pattern, repl in _ALT_CITES:
+        text = pattern.sub(repl, text)
+    return text
+
+
 def cited_numbers(text: str) -> set[int]:
     return {int(n) for m in CITE.finditer(text) for n in re.split(r"[,;]\s*", m.group(1))}
 
 
 def renumber(text: str, sources: list[Source]) -> tuple[str, list[Source]]:
     """Keep only cited sources, renumber them 1..k in order of first use, strip numbers that point nowhere."""
+    text = normalize_citations(text)
     by_n = {s.n: s for s in sources}
     order: list[int] = []
     for m in CITE.finditer(text):

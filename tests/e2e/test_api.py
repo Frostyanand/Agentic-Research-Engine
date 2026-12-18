@@ -70,3 +70,14 @@ def test_health_is_fast_and_status_detailed(api):
     assert time.monotonic() - t < 0.5 and h["ok"] and "jobs_running" in h
     st = httpx.get(api.base + "/v1/status", timeout=30).json()
     assert "search" in st and "fake" in st["search"] and "jobs" in st
+
+
+def test_answer_async_job(api, site):
+    r = httpx.post(api.base + "/v1/answer", json={"question": "Zorblax-7 mirror size", "async_job": True}, timeout=30).json()
+    jid = r["job_id"]
+    for _ in range(60):
+        st = httpx.get(f"{api.base}/v1/jobs/{jid}", timeout=10).json()
+        if st["state"] in ("done", "error"):
+            break
+        time.sleep(0.5)
+    assert st["state"] == "done" and st["kind"] == "answer" and st["result"]["mode"] == "quick"

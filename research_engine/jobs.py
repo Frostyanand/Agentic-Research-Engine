@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 import uuid
 
@@ -44,20 +45,20 @@ class JobManager:
         async with cond:
             cond.notify_all()
 
-    def start(self, kind: str, params: dict, factory) -> str:
-        """factory(emit, cancel_event) -> awaitable[Answer]"""
+    def start(self, kind: str, params: dict, factory, priority: bool = False) -> str:
+        """factory(emit, cancel_event) -> awaitable[Answer]. priority=True (quick answers) skips the deep-job queue."""
         job_id = uuid.uuid4().hex[:12]
         self.jobs[job_id] = JobStatus(id=job_id, kind=kind, params=params, created=time.time())
         self._cancel[job_id] = asyncio.Event()
         self._cond[job_id] = asyncio.Condition()
-        self._tasks[job_id] = asyncio.create_task(self._run(job_id, factory))
+        self._tasks[job_id] = asyncio.create_task(self._run(job_id, factory, priority))
         return job_id
 
-    async def _run(self, job_id: str, factory) -> None:
+    async def _run(self, job_id: str, factory, priority: bool = False) -> None:
         job = self.jobs[job_id]
         emit = self._emitter(job_id)
         try:
-            async with self._sem:
+            async with (contextlib.nullcontext() if priority else self._sem):
                 if self._cancel[job_id].is_set():
                     raise asyncio.CancelledError()
                 job.state = "running"

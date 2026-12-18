@@ -45,3 +45,15 @@ async def test_unsupported_claim_flagged_by_judge():
 async def test_doubtful_without_llm_is_unverified():
     _, rep = await verify_citations("NASA built it on the Moon [3].", SOURCES, CHUNKS, None)
     assert rep["unverified"] == 1 and rep["unsupported"] == 0
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Apache 2.0【2†L1-L4】【3†L5】.", "Apache 2.0[1][2]."),
+    ("Apache 2.0 [2†source].", "Apache 2.0 [1]."),
+    ("Apache 2.0[^2].", "Apache 2.0[1]."),
+    ("Apache 2.0 [source 3].", "Apache 2.0 [1]."),
+    ("Apache 2.0 [2-3].", "Apache 2.0 [1][2]."),
+])
+def test_alternative_citation_styles(raw, expected):
+    text, srcs = renumber(raw, SOURCES)
+    assert text == expected and srcs

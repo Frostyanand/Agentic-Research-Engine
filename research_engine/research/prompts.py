@@ -14,7 +14,8 @@ def today() -> str:
 CITE_RULES = (
     "Citation rules: put the number of the supporting source in square brackets right after each factual sentence "
     "AND at the end of every bullet point or table row, "
-    "e.g. 'The mirror is 11.3 m wide [2].' Use only source numbers that exist. Cite several like [1][3] when needed. "
+    "e.g. 'The mirror is 11.3 m wide [2].' Use exactly that plain format: a number in square brackets, not 【】, "
+    "daggers, line references or footnotes. Use only source numbers that exist. Cite several like [1][3] when needed. "
     "Never invent facts, numbers, dates, names or URLs that are not in the sources. If the sources do not contain the "
     "answer, say clearly what could not be found. Each source may carry a published date. When sources disagree "
     "about what is latest, current or newest, trust the most recently published source and official/primary sources "

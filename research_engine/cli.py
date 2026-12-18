@@ -127,6 +127,9 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("url")
     f.add_argument("--render", default="auto", choices=["auto", "never", "always"])
     f.add_argument("--json", action="store_true")
+    bn = sub.add_parser("bench", help="depth benchmark against the running service")
+    bn.add_argument("--url", default=None)
+    bn.add_argument("--only", default="")
     e = sub.add_parser("eval")
     e.add_argument("--mode", default="quick", choices=["context", "quick", "deep"])
     e.add_argument("--limit", type=int, default=0)
@@ -135,6 +138,11 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_serve(args)
     if args.cmd == "doctor":
         return cmd_doctor(args)
+    if args.cmd == "bench":
+        from .bench import main as bench_main
+        from .config import load_settings
+        url = args.url or f"http://127.0.0.1:{load_settings().service.port}"
+        return bench_main(url, [x for x in args.only.split(",") if x] or None)
     if args.cmd == "eval":
         from .evals import run as run_eval
         return asyncio.run(run_eval(mode=args.mode, limit=args.limit))

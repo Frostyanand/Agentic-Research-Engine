@@ -67,6 +67,8 @@ class AnswerReq(BaseModel):
     focus: Focus = "web"
     time_range: TimeRange = None
     max_sources: int = Field(8, ge=1, le=20)
+    async_job: bool = Field(False, description="Return {job_id} at once and run as a background job (poll /v1/jobs/{id})."
+                                               " Use behind proxies with request timeouts.")
 
 
 class ResearchReq(BaseModel):
@@ -168,6 +170,21 @@ def create_app(deps: Deps | None = None) -> FastAPI:
 
     @app.post("/v1/answer")
     async def answer(req: AnswerReq):
+        if req.async_job:
+            try:
+                await D().llm.get("writer")
+            except LLMUnavailable as exc:
+                pack = await build_context(req.question, deps=D(), focus=req.focus, time_range=req.time_range)
+                return JSONResponse(status_code=503, content={"error": "llm_unavailable", "detail": str(exc),
+                                                              "context": json.loads(pack.model_dump_json())})
+
+            def factory(emit, cancel):
+                emit("search", "quick answer")
+                return quick_answer(req.question, deps=D(), messages=req.messages, focus=req.focus,
+                                    time_range=req.time_range, max_sources=req.max_sources)
+
+            job_id = state["jobs"].start("answer", req.model_dump(), factory, priority=True)
+            return {"job_id": job_id, "state": state["jobs"].get(job_id).state}
         try:
             return await quick_answer(req.question, deps=D(), messages=req.messages, focus=req.focus,
                                       time_range=req.time_range, max_sources=req.max_sources)

@@ -79,10 +79,15 @@ async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sou
         budget.spend_page(new)
     results = list(await asyncio.gather(*tasks)) if tasks else []
     s = deps.settings.rank
-    chunks: list[Chunk] = []
     ok_docs = [r for r in results if r.ok][:max_sources + 2]
-    for r in ok_docs:
-        chunks.extend(chunk_document(r, s.chunk_tokens, s.chunk_overlap))
+
+    def _chunk_all() -> list[Chunk]:  # CPU work off the event loop (keeps /health and other requests responsive)
+        out: list[Chunk] = []
+        for r in ok_docs:
+            out.extend(chunk_document(r, s.chunk_tokens, s.chunk_overlap))
+        return out
+
+    chunks: list[Chunk] = await asyncio.to_thread(_chunk_all)
     hit_by_url = {h.url: h for h in want}
     for c in chunks:  # carry search-result dates when the page had none
         if not c.published and c.url in hit_by_url:
@@ -137,7 +142,7 @@ async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str
     except LLMUnavailable:
         verifier = None
     t0 = time.monotonic()
-    text, report = await verify_citations(text, sources, chunks, verifier, deps.embedder)
+    text, report = await verify_citations(text, sources, chunks, verifier, deps.embedder)  # embeds via onnx (GIL-free)
     text, sources = renumber(text, sources)  # drop sources whose only citations failed verification
     stats = dict(stats, verify_s=round(time.monotonic() - t0, 2))
     warnings = list(warnings or [])

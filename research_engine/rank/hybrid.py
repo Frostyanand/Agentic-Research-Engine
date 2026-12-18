@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..models import Chunk
-from ..textutil import domain_of, near_duplicate, tokenize
+from ..textutil import domain_of, simhash, tokenize
 from .bm25 import BM25
 from .domains import domain_prior
 from .models import Embedder, Reranker
@@ -70,10 +70,11 @@ def rank_chunks(query: str, chunks: list[Chunk], *, top_k: int = 12, max_per_dom
             s *= 0.2
         base[i] = s
     order = sorted(cand, key=lambda i: base[i], reverse=True)
-    # near-duplicate collapse (syndicated / mirrored text)
+    # near-duplicate collapse (syndicated / mirrored text); one simhash per chunk, compared by Hamming distance
+    hashes = {i: simhash(chunks[i].text) for i in order}
     kept: list[int] = []
     for i in order:
-        if any(near_duplicate(chunks[i].text, chunks[k].text) for k in kept[:40]):
+        if any(bin(hashes[i] ^ hashes[k]).count("1") <= 3 for k in kept[:40]):
             continue
         kept.append(i)
     # MMR diversity + domain cap
