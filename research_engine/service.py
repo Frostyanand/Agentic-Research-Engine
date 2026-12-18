@@ -149,7 +149,7 @@ def create_app(deps: Deps | None = None) -> FastAPI:
         try:
             await D().llm.get("writer")
         except LLMUnavailable as exc:
-            raise HTTPException(503, detail={"error": "llm_unavailable", "detail": str(exc)})
+            raise HTTPException(503, detail={"error": "llm_unavailable", "detail": str(exc)}) from exc
         params = req.model_dump()
 
         def factory(emit, cancel):

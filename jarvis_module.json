@@ -1,0 +1,29 @@
+{
+  "id": "research-engine",
+  "folder": "research-engine",
+  "workspace_folder": "research-engine",
+  "repo_https": "https://github.com/Frostyanand/Jarvis-Research-Engine.git",
+  "repo_ssh": "git@github-Frostyanand:Frostyanand/Jarvis-Research-Engine.git",
+  "domain": "web-research",
+  "setup_script": "scripts/setup.ps1",
+  "check_script": "scripts/check.ps1",
+  "stop_script": "scripts/stop.ps1",
+  "mcp_bat": "MCP_SERVER.bat",
+  "role": "Live web search, scraping, cited answers and deep research for local and cloud agents (search waterfall + stealth fetch + hybrid ranking + verified citations)",
+  "service": {
+    "startup": "on_demand",
+    "host": "127.0.0.1",
+    "port": 11470,
+    "port_file": "logs/research_engine.port",
+    "health_path": "/health",
+    "health_ok_field": "ok",
+    "start_script": "START.bat",
+    "stop_script": "STOP.bat",
+    "startup_timeout_sec": 40,
+    "idle_ttl_sec": 600,
+    "min_ram_mb": 900,
+    "min_vram_mb": 0,
+    "requires_gpu": false,
+    "protected_if_active_lease": true
+  }
+}

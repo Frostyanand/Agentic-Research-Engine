@@ -25,7 +25,7 @@ async def crawl(fetcher, start_url: str, *, max_pages: int = 20, max_depth: int 
         batch = [frontier.popleft() for _ in range(min(concurrency, len(frontier), max_pages - len(pages)))]
         results = await asyncio.gather(*(fetcher.fetch(u) for u, _ in batch))
         next_links: list[tuple[float, str, int]] = []
-        for (url, depth), res in zip(batch, results):
+        for (_url, depth), res in zip(batch, results):
             pages.append(res)
             if not res.ok or depth >= max_depth:
                 continue

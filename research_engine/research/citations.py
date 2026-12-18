@@ -124,7 +124,7 @@ async def verify_citations(text: str, sources: list[Source], chunks: list[Chunk]
                             if isinstance(v, dict) and str(v.get("id", "")).lstrip("-").isdigit()}
             except Exception:
                 verdicts = {}
-            for k, (_, claim, ns) in enumerate(batch):
+            for k, (_, claim, _ns) in enumerate(batch):
                 if k not in verdicts:
                     report["unverified"] += 1
                 elif verdicts[k]:

@@ -19,7 +19,7 @@ def dedupe_queries(new: list[str], seen: list[str], threshold: float = 0.8, embe
         if not q:
             continue
         dup = False
-        for j, s in enumerate(pool):
+        for s in pool:
             if q.lower() == s.lower() or jaccard(q, s) >= threshold:
                 dup = True
                 break

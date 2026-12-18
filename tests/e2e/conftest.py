@@ -6,7 +6,6 @@ import pytest
 import uvicorn
 
 from research_engine.service import create_app
-from tests.fakes import FakeLLM
 from tests.helpers import make_deps
 from tests.integration.test_deep_fake_llm import llm as deep_llm
 
