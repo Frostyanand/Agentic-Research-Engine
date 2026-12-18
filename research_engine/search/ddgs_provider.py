@@ -18,6 +18,7 @@ class DdgsProvider:
         self.backend = backend
         self.region = region
         self.timeout_s = timeout_s
+        self.budget_s = max(35.0, timeout_s * 3)  # room for its own retries with backoff
 
     def available(self) -> bool:
         return True

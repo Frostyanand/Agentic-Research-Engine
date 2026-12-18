@@ -70,3 +70,12 @@ async def test_long_query_relaxed_when_no_results():
     r = SearchRouter(_settings(["p"]), None, {"p": p})
     resp = await r.search("Firecrawl self-hosted docker compose resource requirements cpu ram concurrency")
     assert len(resp.hits) == 1 and len(p.calls) == 2
+
+
+async def test_degraded_result_not_cached(tmp_path):
+    ok = FakeSearchProvider("ok", {"*": [("https://a.com", "A", "")]})
+    bad = FakeSearchProvider("bad", fail=TimeoutError())
+    r = SearchRouter(_settings(["ok", "bad"]), Cache(tmp_path / "c.db"), {"ok": ok, "bad": bad})
+    await r.search("q")
+    again = await r.search("q")
+    assert not again.cached and len(ok.calls) == 2

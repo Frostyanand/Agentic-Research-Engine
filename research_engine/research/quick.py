@@ -159,11 +159,47 @@ async def quick_answer(question: str, *, deps, messages: list[dict] | None = Non
     pack = await build_context(q, deps=deps, focus=focus, time_range=time_range, max_sources=max_sources, max_chunks=12)
     t0 = time.monotonic()
     text, sources = await write_answer(q, pack.chunks, writer, max_evidence_tokens=_evidence_budget(deps))
+    chunks = pack.chunks
+    followup = None
+    if NOT_FOUND.search(text):  # one targeted follow-up round for multi-hop / missing pieces
+        followup = await _follow_up(q, text, chunks, deps, writer, focus=focus, time_range=time_range,
+                                    max_sources=max_sources)
+        if followup:
+            chunks, text, sources = followup
     write_s = round(time.monotonic() - t0, 2)
     stats = dict(pack.stats, mode="quick", retrieval_s=pack.stats["elapsed_s"], write_s=write_s,
+                 followup_round=bool(followup),
                  elapsed_s=round(time.monotonic() - started, 2), llm=writer.name,
                  rewritten_question=q if q != question else None)
-    return await finalize(question, text, sources, pack.chunks, deps, mode="quick", stats=stats, focus=focus)
+    return await finalize(question, text, sources, chunks, deps, mode="quick", stats=stats, focus=focus)
+
+
+NOT_FOUND = re.compile(r"(could not|couldn't|cannot|can't|unable to) (find|determine|confirm|identify)|"
+                       r"(do|does) not (contain|mention|specify|state|include|provide)|not (mentioned|specified|provided|"
+                       r"stated|available) in the (provided )?sources|no information (about|on)", re.I)
+
+
+async def _follow_up(question, draft, chunks, deps, writer, *, focus, time_range, max_sources):
+    from ..llm.client import complete_json
+
+    try:
+        data = await complete_json(writer, [ChatMessage("user", prompts.gap_prompt(question, draft))],
+                                   prompts.GAP_SCHEMA, max_tokens=200)
+    except Exception:
+        return None
+    queries = [str(x).strip() for x in (data.get("queries") or []) if str(x).strip()][:2] if isinstance(data, dict) else []
+    if not queries:
+        return None
+    hits, _, _ = await search_many(deps, queries, focus=focus, time_range=time_range)
+    seen = {c.url for c in chunks}
+    new_hits = [h for h in hits if h.url not in seen]
+    more, _ = await gather_evidence(deps, " ".join(queries), new_hits, max_sources=max(3, max_sources // 2),
+                                    rank_query=question + " " + " ".join(queries))
+    if not more:
+        return None
+    merged = await asyncio.to_thread(rank, deps, question + " " + " ".join(queries), chunks + more, 14)
+    text, sources = await write_answer(question, merged, writer, max_evidence_tokens=_evidence_budget(deps))
+    return merged, text, sources
 
 
 def _evidence_budget(deps) -> int:

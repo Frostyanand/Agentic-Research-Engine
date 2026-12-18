@@ -96,7 +96,7 @@ class SearchRouter:
 
     async def _one(self, name: str, query: str, max_results: int, time_range: str | None, focus: str):
         provider = self.providers[name]
-        timeout = float(self.settings.search.timeout_s) + 3
+        timeout = float(getattr(provider, "budget_s", None) or self.settings.search.timeout_s) + 3
         return await asyncio.wait_for(
             provider.search(query, max_results=max_results, time_range=time_range, focus=focus), timeout)
 
@@ -133,6 +133,6 @@ class SearchRouter:
                 errors.setdefault(k, v)
             used = sorted(set(used) | set(retry.providers_used))
         resp = SearchResponse(query=query, hits=hits, errors=errors, providers_used=used)
-        if self.cache:
+        if self.cache and not errors:  # never cache a degraded result (a provider failed or timed out)
             self.cache.put_search(key, resp)
         return resp

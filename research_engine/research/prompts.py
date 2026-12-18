@@ -84,6 +84,17 @@ def reflect_prompt(question: str, findings: str, max_gaps: int) -> str:
             f"queries each. Return ONLY JSON: {REFLECT_SCHEMA}")
 
 
+GAP_SCHEMA = '{"missing": str, "queries": [str]}'
+
+
+def gap_prompt(question: str, draft: str) -> str:
+    return (f"Question: {question}\n\nDraft answer (from a first web search):\n{draft[:2500]}\n\n"
+            "The draft could not fully answer the question. Many questions need a chain of lookups (first find an "
+            "entity, then a fact about it). Using any entity the draft already identified, write 1-2 short web "
+            "search queries (3-7 keywords) that would find exactly the missing piece. "
+            f"Return ONLY JSON: {GAP_SCHEMA}")
+
+
 JUDGE_SCHEMA = '{"verdicts": [{"id": int, "supported": bool}]}'
 
 
