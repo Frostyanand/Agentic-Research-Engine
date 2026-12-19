@@ -157,6 +157,17 @@ def main(argv: list[str] | None = None) -> int:
     bn = sub.add_parser("bench", help="depth benchmark against the running service")
     bn.add_argument("--url", default=None)
     bn.add_argument("--only", default="")
+    bn.add_argument("--profile", default=None)
+    bc = sub.add_parser("browsecomp", help="run a sample of OpenAI's BrowseComp against the running service")
+    bc.add_argument("--csv", required=True)
+    bc.add_argument("--n", type=int, default=20)
+    bc.add_argument("--seed", type=int, default=1)
+    bc.add_argument("--profile", default="cloud")
+    bc.add_argument("--concurrency", type=int, default=2)
+    bc.add_argument("--max-pages", type=int, default=120)
+    bc.add_argument("--baseline", action="store_true", help="no search: judge model answers from memory")
+    bc.add_argument("--judge", default="openai/gpt-oss-120b")
+    bc.add_argument("--url", default=None)
     e = sub.add_parser("eval")
     e.add_argument("--mode", default="quick", choices=["context", "quick", "deep"])
     e.add_argument("--limit", type=int, default=0)
@@ -169,7 +180,12 @@ def main(argv: list[str] | None = None) -> int:
         from .bench import main as bench_main
         from .config import load_settings
         url = args.url or f"http://127.0.0.1:{load_settings().service.port}"
-        return bench_main(url, [x for x in args.only.split(",") if x] or None)
+        return bench_main(url, [x for x in args.only.split(",") if x] or None, profile=args.profile)
+    if args.cmd == "browsecomp":
+        from .browsecomp import main as bc_main
+        from .config import load_settings
+        args.url = args.url or f"http://127.0.0.1:{load_settings().service.port}"
+        return bc_main(args)
     if args.cmd == "eval":
         from .evals import run as run_eval
         return asyncio.run(run_eval(mode=args.mode, limit=args.limit))

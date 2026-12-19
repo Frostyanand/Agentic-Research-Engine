@@ -62,7 +62,7 @@ def _ensure_up(base: str) -> None:
         pass
 
 
-def run_case(base: str, case: dict) -> dict:
+def run_case(base: str, case: dict, profile: str | None = None) -> dict:
     _ensure_up(base)
     t = time.monotonic()
     with httpx.Client(timeout=3600) as c:
@@ -71,6 +71,8 @@ def run_case(base: str, case: dict) -> dict:
             r.raise_for_status()
             return _summ(r.json(), time.monotonic() - t, case)
         body = {"question": case["q"], "depth": case["mode"]}
+        if profile:
+            body["profile"] = profile
         if case.get("max_pages"):
             body["max_pages"] = case["max_pages"]
         job = c.post(f"{base}/v1/research", json=body).json()["job_id"]
@@ -88,7 +90,7 @@ def run_case(base: str, case: dict) -> dict:
         return _summ(st["result"], time.monotonic() - t, case)
 
 
-def main(base: str = "http://127.0.0.1:11470", only: list[str] | None = None) -> int:
+def main(base: str = "http://127.0.0.1:11470", only: list[str] | None = None, profile: str | None = None) -> int:
     rows = []
     for case in CASES:
         if only and case["id"] not in only:
@@ -96,10 +98,10 @@ def main(base: str = "http://127.0.0.1:11470", only: list[str] | None = None) ->
         print(f"▶ {case['id']} ({case['mode']}) ...", flush=True)
         try:
             try:
-                row = run_case(base, case)
+                row = run_case(base, case, profile)
             except httpx.TransportError:  # connection reset between cases (Windows); engine may have been woken
                 time.sleep(3)
-                row = run_case(base, case)
+                row = run_case(base, case, profile)
         except Exception as exc:
             row = {"id": case["id"], "mode": case["mode"], "ok": False, "error": f"{type(exc).__name__}: {exc}"}
         rows.append(row)
