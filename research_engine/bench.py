@@ -49,7 +49,21 @@ def _summ(ans: dict, wall: float, case: dict) -> dict:
             "answer": ans.get("answer")}
 
 
+def _ensure_up(base: str) -> None:
+    """If Jarvis Core evicted the on-demand engine between cases, ask Core to wake it again."""
+    try:
+        httpx.get(base + "/health", timeout=5)
+        return
+    except httpx.HTTPError:
+        pass
+    try:
+        httpx.post("http://127.0.0.1:11440/v1/services/research-engine/ensure", timeout=120)
+    except httpx.HTTPError:
+        pass
+
+
 def run_case(base: str, case: dict) -> dict:
+    _ensure_up(base)
     t = time.monotonic()
     with httpx.Client(timeout=3600) as c:
         if case["mode"] == "quick":

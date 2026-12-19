@@ -112,6 +112,26 @@ def create_app(deps: Deps | None = None) -> FastAPI:
 
     app = FastAPI(title="Jarvis Research Engine", version=__version__, lifespan=lifespan)
 
+    class HoldCoreLease:
+        """Pure-ASGI middleware (safe with SSE streaming). Clients that talk to the port directly, not via Core's
+        proxy, are invisible to Core's reaper; hold the activity lease for any in-flight real request so the engine
+        isn't evicted mid-request."""
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def __call__(self, scope, receive, send):
+            act = state.get("activity")
+            if scope["type"] != "http" or not act or scope.get("path") in ("/health", "/v1/status"):
+                return await self.inner(scope, receive, send)
+            await act.job_started()
+            try:
+                await self.inner(scope, receive, send)
+            finally:
+                await asyncio.shield(act.job_finished())
+
+    app.add_middleware(HoldCoreLease)
+
     def D() -> Deps:
         return state["deps"]
 
