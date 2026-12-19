@@ -24,7 +24,7 @@ class DdgsProvider:
     def available(self) -> bool:
         return True
 
-    FALLBACK_CHAIN = ("google", "bing", "duckduckgo", "brave", "mojeek", "yahoo")
+    FALLBACK_CHAIN = ("duckduckgo", "brave", "mojeek", "yahoo", "startpage")
 
     def _call(self, query: str, max_results: int, time_range: str | None, focus: str, backend: str) -> list[dict]:
         from ddgs import DDGS
