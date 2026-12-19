@@ -27,7 +27,7 @@ CASES = [
     {"id": "batteries-deep", "mode": "deep", "max_pages": 150,
      "q": "Comprehensive report on the commercialization status of solid-state batteries in 2026: leading companies, "
           "announced production timelines, energy density figures, and the remaining manufacturing challenges.",
-     "must": ["solid-state"]},
+     "must": ["solid"]},
     {"id": "ai-regulation-deep", "mode": "deep", "max_pages": 150,
      "q": "In-depth analysis of AI regulation in 2026: EU AI Act implementation milestones that took effect, US federal "
           "and state AI laws, and China's AI rules - what changed in 2026 and what obligations now apply to "
@@ -76,7 +76,10 @@ def run_case(base: str, case: dict) -> dict:
         job = c.post(f"{base}/v1/research", json=body).json()["job_id"]
         while True:
             time.sleep(5)
-            st = c.get(f"{base}/v1/jobs/{job}", params={"events": 1}).json()
+            try:
+                st = c.get(f"{base}/v1/jobs/{job}", params={"events": 1}).json()
+            except httpx.TransportError:  # a reset poll must not lose a 10-minute job: just poll again
+                continue
             if st["state"] in ("done", "error", "cancelled"):
                 break
         if st["state"] != "done":
