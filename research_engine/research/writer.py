@@ -39,5 +39,9 @@ async def write_answer(question: str, chunks: list[Chunk], llm, *, notes: str = 
     block = sources_block(sources, groups, max_evidence_tokens - estimate_tokens(notes))
     messages = [ChatMessage("system", prompts.writer_system()),
                 ChatMessage("user", prompts.writer_user(question, block, notes, style, outline))]
-    text = await llm.complete(messages, max_tokens=max_tokens, temperature=0.2)
-    return text.strip(), sources
+    text = (await llm.complete(messages, max_tokens=max_tokens, temperature=0.2)).strip()
+    if not text:  # reasoning models can spend the whole budget thinking and return nothing: retry with more room
+        text = (await llm.complete(messages, max_tokens=min(8000, max_tokens * 3), temperature=0.2)).strip()
+    if not text and notes.strip():  # never lose a finished research run to an empty write
+        text = "(The writer returned no text; these are the research notes gathered.)\n\n" + notes.strip()
+    return text, sources

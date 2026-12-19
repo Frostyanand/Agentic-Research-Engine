@@ -16,6 +16,13 @@ from .worker import Findings, RunContext, research_subquestion
 from .writer import write_answer
 
 
+def _report_tokens(deps, writer) -> int:
+    """Cloud writers (incl. reasoning models that think before answering) get a roomy cap; local ones stay under ctx."""
+    if str(getattr(writer, "name", "")).startswith("cloud"):
+        return 5000
+    return min(2400, int(deps.settings.llm.local_num_ctx * 0.3))
+
+
 def _findings_text(findings: list[Findings], url_num: dict[str, int] | None = None, limit_chars: int = 7000) -> str:
     lines = []
     for f in findings:
@@ -114,8 +121,7 @@ async def deep_research(question: str, *, deps, depth: str = "auto", focus: str 
     style = "report" if effort != "quick" else "answer"
     text, sources = await write_answer(question, top, writer, notes=notes, style=style, outline=the_plan.outline,
                                        max_evidence_tokens=_evidence_budget(deps),
-                                       max_tokens=min(2400, int(deps.settings.llm.local_num_ctx * 0.3)) if style == "report"
-                                       else 1200)
+                                       max_tokens=_report_tokens(deps, writer) if style == "report" else 1200)
     emit("verify", "verifying citations")
     stats = {"mode": "deep", "effort": effort, "sub_questions": [f.subq.question for f in findings],
              "queries": sum(len(f.queries_run) for f in findings), "pages_fetched": budget.pages,
