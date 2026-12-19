@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 
 import httpx
 
@@ -41,8 +40,8 @@ class CoreActivityLease:
             try:
                 d = await self._post("/v1/runtime/acquire", {
                     "module": "research-engine", "engine": "managed-worker", "model": "research-jobs",
-                    "vram_est_mb": 0, "ram_est_mb": 600, "priority": 30, "ttl_sec": self.ttl_sec,
-                    "worker_pid": os.getpid()})
+                    "vram_est_mb": 0, "ram_est_mb": 600, "priority": 30, "ttl_sec": self.ttl_sec})
+                # No worker_pid: Core kills the lease's worker process on release, and that would be this service.
                 self.lease_id = d.get("lease_id")
                 if self.lease_id:
                     self._hb = asyncio.create_task(self._heartbeat())

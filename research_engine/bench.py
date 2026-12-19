@@ -92,7 +92,11 @@ def main(base: str = "http://127.0.0.1:11470", only: list[str] | None = None) ->
             continue
         print(f"▶ {case['id']} ({case['mode']}) ...", flush=True)
         try:
-            row = run_case(base, case)
+            try:
+                row = run_case(base, case)
+            except httpx.TransportError:  # connection reset between cases (Windows); engine may have been woken
+                time.sleep(3)
+                row = run_case(base, case)
         except Exception as exc:
             row = {"id": case["id"], "mode": case["mode"], "ok": False, "error": f"{type(exc).__name__}: {exc}"}
         rows.append(row)
