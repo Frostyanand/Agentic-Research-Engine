@@ -16,10 +16,14 @@ log = logging.getLogger(__name__)
 
 
 class CoreActivityLease:
-    def __init__(self, core_url: str, enabled: bool = True, ttl_sec: int = 180):
+    def __init__(self, core_url: str, enabled: bool = True, ttl_sec: int = 180, linger_s: float = 240.0):
         self.core_url = core_url.rstrip("/")
         self.enabled = enabled
         self.ttl_sec = ttl_sec
+        # Keep the lease this long after the last request/job ends. Clients on the direct port don't touch Core's
+        # idle clock, so releasing at once lets Core evict the engine before a poller has fetched the job result.
+        self.linger_s = linger_s
+        self._release_task: asyncio.Task | None = None
         self.lease_id: str | None = None
         self._active = 0
         self._lock = asyncio.Lock()
@@ -35,6 +39,9 @@ class CoreActivityLease:
             return
         async with self._lock:
             self._active += 1
+            if self._release_task:
+                self._release_task.cancel()
+                self._release_task = None
             if self.lease_id:
                 return
             try:
@@ -64,14 +71,37 @@ class CoreActivityLease:
             self._active = max(0, self._active - 1)
             if self._active or not self.lease_id:
                 return
-            lease, self.lease_id = self.lease_id, None
-            if self._hb:
-                self._hb.cancel()
-            try:
-                await self._post("/v1/runtime/release", {"lease_id": lease}, 10)
-            except Exception:
-                pass
+            if self.linger_s > 0:
+                if self._release_task:
+                    self._release_task.cancel()
+                self._release_task = asyncio.create_task(self._release_later())
+                return
+        await self._release()
+
+    async def _release_later(self) -> None:
+        try:
+            await asyncio.sleep(self.linger_s)
+        except asyncio.CancelledError:
+            return
+        async with self._lock:
+            if self._active:
+                return
+            self._release_task = None
+        await self._release()
+
+    async def _release(self) -> None:
+        lease, self.lease_id = self.lease_id, None
+        if not lease:
+            return
+        if self._hb:
+            self._hb.cancel()
+        try:
+            await self._post("/v1/runtime/release", {"lease_id": lease}, 10)
+        except Exception:
+            pass
 
     async def close(self) -> None:
-        self._active = 1
-        await self.job_finished()
+        if self._release_task:
+            self._release_task.cancel()
+        self._active = 0
+        await self._release()

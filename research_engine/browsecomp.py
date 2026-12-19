@@ -88,12 +88,21 @@ def run_one(base: str, row: dict, args, cloud: str, judge: str) -> dict:
                 body = {"question": row["q"] + SUFFIX, "depth": "deep", "max_pages": args.max_pages,
                         "profile": args.profile}
                 job = c.post(f"{base}/v1/research", json=body).json()["job_id"]
+                misses = 0
                 while True:
                     time.sleep(8)
                     try:
-                        st = c.get(f"{base}/v1/jobs/{job}").json()
+                        r = c.get(f"{base}/v1/jobs/{job}")
                     except httpx.TransportError:
+                        misses += 1
+                        if misses >= 6:  # engine evicted/restarted: its in-memory jobs are gone
+                            return {**rec, "correct": False, "error": "engine unreachable (job lost)",
+                                    "wall_s": round(time.monotonic() - t, 1)}
                         continue
+                    if r.status_code == 404:
+                        return {**rec, "correct": False, "error": "job lost (engine restarted)",
+                                "wall_s": round(time.monotonic() - t, 1)}
+                    misses, st = 0, r.json()
                     if st["state"] in ("done", "error", "cancelled"):
                         break
             if st["state"] != "done":

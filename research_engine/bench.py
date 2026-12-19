@@ -76,12 +76,19 @@ def run_case(base: str, case: dict, profile: str | None = None) -> dict:
         if case.get("max_pages"):
             body["max_pages"] = case["max_pages"]
         job = c.post(f"{base}/v1/research", json=body).json()["job_id"]
+        misses = 0
         while True:
             time.sleep(5)
             try:
-                st = c.get(f"{base}/v1/jobs/{job}", params={"events": 1}).json()
+                r = c.get(f"{base}/v1/jobs/{job}", params={"events": 1})
             except httpx.TransportError:  # a reset poll must not lose a 10-minute job: just poll again
+                misses += 1
+                if misses >= 6:
+                    return {"id": case["id"], "mode": case["mode"], "ok": False, "error": "engine unreachable (job lost)"}
                 continue
+            if r.status_code == 404:
+                return {"id": case["id"], "mode": case["mode"], "ok": False, "error": "job lost (engine restarted)"}
+            misses, st = 0, r.json()
             if st["state"] in ("done", "error", "cancelled"):
                 break
         if st["state"] != "done":
