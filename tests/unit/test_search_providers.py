@@ -70,13 +70,13 @@ def test_ddgs_fallback_chain(monkeypatch):
         calls.append(backend)
         if backend == "auto":
             return [{"href": "https://a.com", "title": "A"}]
-        if backend == "google":
+        if backend == "duckduckgo":
             raise RuntimeError("blocked")
         return [{"href": f"https://{backend}.com/{i}", "title": backend} for i in range(4)]
 
     monkeypatch.setattr(p, "_call", fake_call)
     rows = p._run("q", 8, None, "web")
-    assert calls[:3] == ["auto", "google", "bing"] and len(rows) >= 8
+    assert calls[:3] == ["auto", "duckduckgo", "brave"] and len(rows) >= 8
     assert len({r["href"] for r in rows}) == len(rows)
 
 
