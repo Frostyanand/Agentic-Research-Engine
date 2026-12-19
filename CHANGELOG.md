@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0 — 2026-12-19
+- Research protocol profiles `cloud` / `hybrid` / `local` (strong planner and writer, cheap or local page readers); `docs/RESEARCH_PROTOCOL.md`.
+- Plan preview and editing: `POST /v1/plan`, `POST /v1/plan/revise` (strong planner applies the user's change request), `plan=[...]` on `/v1/research`.
+- Second verification pass re-searches claims that failed citation checks, then confirms or removes them.
+- Reasoning-model safety: empty replies retried with a bigger budget, planner retries, degraded plans flagged, 8k-token deep writer.
+- Core activity lease lingers after the last job so results stay fetchable; runners detect lost jobs.
+- BrowseComp runner (`browsecomp`), `bench --profile`, benchmarks and free-key guide.
+
 ## v0.2.0 — 2026-12-19
 - `keys.toml` (gitignored): arrays of API keys per provider with round-robin, 429 cooldowns and 401/402/403 parking; env `X_API_KEY(S)`.
 - Keyless public Parallel and Keenable search; per-provider circuit breakers and pacing; hedged fan-out and hedged evidence fetching; degraded results are never cached.

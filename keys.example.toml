@@ -12,14 +12,15 @@
 # key; adding keys makes search faster and far more resistant to throttling.
 
 [keys]
-brave = []      # https://api-dashboard.search.brave.com  (own index, ~$5 / 1k)
-tavily = []     # https://app.tavily.com  (1,000 free credits / month)
-exa = []        # https://dashboard.exa.ai  (neural search)
-serper = []     # https://serper.dev  (Google SERP)
-jina = []       # https://jina.ai/reader  (s.jina.ai search)
-parallel = []   # https://platform.parallel.ai  (empty = free public MCP search)
-keenable = []   # https://keenable.ai  (empty = free public endpoint)
-github = []     # optional GitHub token for code-focus search (higher rate limit)
+# Free tiers as reported in Dec 2026 (they change; confirm on each dashboard before relying on them):
+keenable = []   # https://keenable.ai/console   FREE: 100,000 requests/month, no card (works keyless too, lower rate)
+tavily = []     # https://app.tavily.com        FREE: 1,000 credits/month, no card
+exa = []        # https://dashboard.exa.ai      FREE: ~$10/month credit (+ signup credit), no card reported
+serper = []     # https://serper.dev            FREE: 2,500 one-time queries, no card (Google results)
+jina = []       # https://jina.ai/api-dashboard FREE: new keys get millions of tokens (non-commercial); s.jina.ai search
+parallel = []   # https://platform.parallel.ai  works keyless via public MCP; a key lifts limits (monthly free credits)
+brave = []      # https://api-dashboard.search.brave.com  NOT free any more: $5/month credit, card required
+github = []     # https://github.com/settings/tokens  FREE: a plain token (no scopes) raises code-search limits
 
 # Example with failover:
 # tavily = ["tvly-aaaa...", "tvly-bbbb..."]

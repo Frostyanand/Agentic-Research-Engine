@@ -1,6 +1,6 @@
 [project]
 name = "research-engine"
-version = "0.2.0"
+version = "0.3.0"
 description = "Agentic Research Engine - live web search, scraping, cited answers and deep research for local and cloud agents"
 readme = "README.md"
 license = { text = "MIT" }
