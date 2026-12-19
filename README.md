@@ -163,5 +163,7 @@ Freshness check: asked for "the latest stable Python", the engine answered **3.1
 
 **Gates** (enforced by `eval`): context single-hop hit rate ≥ 85%, quick accuracy ≥ 75%, citation support ≥ 80%.
 
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the 2026-12-19 depth ladder and master end-to-end results, and [docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md) for how this compares with flagship and open-source deep research.
+
 ## License
 MIT

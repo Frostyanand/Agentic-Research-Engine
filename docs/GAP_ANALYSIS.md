@@ -52,3 +52,13 @@ Measured results are in the README and in `docs/BENCHMARKS.md`.
 - Separate citation verification (Anthropic CitationAgent, NVIDIA AI-Q). Implemented, and stricter than most: numbers and names in a claim must appear in the cited evidence.
 - Freshness-aware ranking and official-source preference. Without them even good models call outdated versions "latest", as the live tests showed with Python 3.14 vs 3.15.
 - Scraped text is untrusted (memory poisoning / indirect injection research): isolation, injection scoring, S3 trust tier in memory.
+
+
+## 5. Measured results (2026-12-19)
+
+See `docs/BENCHMARKS.md`. Short version: quick answers 7-14 s warm; a 6-9 source standard report in ~100 s; deep reports
+over 90-130 pages from 6-17 domains in 2-5 minutes with cloud models (previously 10-17 minutes local-only). Citation
+verification keeps 60-85% of claims supported and marks the rest `(unverified)`. Against flagships the remaining gaps
+are an own search index (they do not depend on throttled public engines), fine-tuned long-horizon agents (BrowseComp
+level), and more keyed providers to reduce 429 stalls from the keyless ones (Wikipedia and Parallel throttled during
+every deep run).

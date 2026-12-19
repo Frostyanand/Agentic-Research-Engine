@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.0 — 2026-12-19
+- `keys.toml` (gitignored): arrays of API keys per provider with round-robin, 429 cooldowns and 401/402/403 parking; env `X_API_KEY(S)`.
+- Keyless public Parallel and Keenable search; per-provider circuit breakers and pacing; hedged fan-out and hedged evidence fetching; degraded results are never cached.
+- Cloud-first LLM roles with per-call failover and per-role models; cloud-router URL auto-discovered; local model shared with the master.
+- Core activity lease (no self-eviction mid-job), fast `/health`, async quick answers, memory-ready result export.
+- Windows EcoQoS opt-out (3-4x faster ranking in the background service); ddgs fallback chain fixed.
+- Deep writer no longer returns an empty report on reasoning models (bigger cap, retry, notes fallback).
+- `bench` command and `docs/BENCHMARKS.md`, `docs/GAP_ANALYSIS.md`. 143 offline tests.
+
 ## v0.1.0 — 2026-12-18
 First release.
 - Search waterfall merged with reciprocal rank fusion: ddgs (keyless metasearch) and Wikipedia by default; SearXNG, Brave, Tavily, Exa, Serper and Jina join when configured; arXiv, GitHub and Hacker News verticals for focus modes. Query relaxation, retries and caching.
