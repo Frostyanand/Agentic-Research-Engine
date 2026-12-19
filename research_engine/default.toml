@@ -98,6 +98,22 @@ writer = "cloud"
 worker = "cloud"
 verifier = "cloud"
 
+# Research protocol: which models do which job. A strong model scopes and writes (few calls, high leverage), cheaper
+# or local models grind through the pages (many calls, low leverage per call). Pick per request with `profile`.
+#   cloud  : every role in the cloud (fast, uses your router's free tiers)             <- default
+#   hybrid : strong cloud planner + writer, LOCAL worker + verifier (page notes on your GPU, no cloud quota)
+#   local  : everything on the local model (offline, slowest)
+[protocol]
+default_profile = "cloud"
+reverify = true           # second pass: re-search claims that failed citation checks, then confirm or drop them
+writer_tokens_deep = 8000 # cloud writer output budget for deep reports (reasoning models think before writing)
+
+[protocol.profiles.cloud]
+[protocol.profiles.hybrid]
+roles = { planner = "cloud", writer = "cloud", worker = "local", verifier = "local" }
+[protocol.profiles.local]
+roles = { planner = "local", writer = "local", worker = "local", verifier = "local" }
+
 [research]
 parallel_workers = 3
 max_pages_cap = 300

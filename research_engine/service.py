@@ -21,7 +21,7 @@ from .deps import Deps
 from .core_activity import CoreActivityLease
 from .jobs import JobManager
 from .llm.router import LLMUnavailable
-from .research.orchestrator import deep_research
+from .research.orchestrator import deep_research, make_plan
 from .research.quick import build_context, quick_answer
 
 log = logging.getLogger("research_engine")
@@ -80,6 +80,17 @@ class ResearchReq(BaseModel):
     max_seconds: float | None = Field(None, ge=10, le=3600)
     wait: bool = False
     wait_seconds: float = Field(600, ge=1, le=3600)
+    profile: str | None = None            # protocol profile: cloud | hybrid | local (default from config)
+    plan: list | dict | None = None       # an approved/edited plan from /v1/plan: run exactly this
+    reverify: bool | None = None          # re-check claims that failed verification (default from config)
+
+
+class PlanReq(BaseModel):
+    question: str = Field(min_length=2, max_length=4000)
+    depth: Literal["auto", "quick", "standard", "deep"] = "deep"
+    focus: Focus = "web"
+    max_pages: int | None = Field(None, ge=1, le=300)
+    profile: str | None = None
 
 
 async def _refresh_llm_status(d: Deps, state: dict) -> None:
@@ -213,6 +224,15 @@ def create_app(deps: Deps | None = None) -> FastAPI:
             return JSONResponse(status_code=503, content={"error": "llm_unavailable", "detail": str(exc),
                                                           "context": json.loads(pack.model_dump_json())})
 
+    @app.post("/v1/plan")
+    async def plan_endpoint(req: PlanReq):
+        """Scope a research run without running it, so the user (via the master) can approve or edit the plan."""
+        try:
+            return await make_plan(req.question, deps=D(), depth=req.depth, focus=req.focus, max_pages=req.max_pages,
+                                   profile=req.profile)
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+
     @app.post("/v1/research")
     async def research(req: ResearchReq):
         jobs: JobManager = state["jobs"]
@@ -224,7 +244,8 @@ def create_app(deps: Deps | None = None) -> FastAPI:
 
         def factory(emit, cancel):
             return deep_research(req.question, deps=D(), depth=req.depth, focus=req.focus, max_pages=req.max_pages,
-                                 max_seconds=req.max_seconds, time_range=req.time_range, emit=emit, cancel=cancel)
+                                 max_seconds=req.max_seconds, time_range=req.time_range, emit=emit, cancel=cancel,
+                                 profile=req.profile, plan_override=req.plan, reverify=req.reverify)
 
         job_id = jobs.start("research", params, factory)
         if req.wait:

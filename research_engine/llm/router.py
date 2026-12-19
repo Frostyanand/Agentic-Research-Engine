@@ -83,21 +83,40 @@ class LLMRouter:
             }
         limits = {"local": s.local_concurrency, "cloud": s.cloud_concurrency}
         self.backends = {k: _Limited(v, limits.get(k, 2)) for k, v in backends.items()}
-        # Per-role cloud models share the cloud backend's health + concurrency but send their own model name.
-        self._role_cloud: dict[str, _Limited] = {}
+        self._limits = limits
         models = s.get("cloud_models")
-        models = models.as_dict() if hasattr(models, "as_dict") else dict(models or {})
-        if "cloud" in self.backends and isinstance(self.backends["cloud"].client, OpenAICompatClient):
-            base = self.backends["cloud"]
+        self._role_cloud: dict[str, _Limited] = self._build_role_cloud(
+            models.as_dict() if hasattr(models, "as_dict") else dict(models or {}))
+        self._health: dict[str, tuple[float, bool]] = {}
+        self._health_ttl = s.health_cache_s
+
+    def _build_role_cloud(self, models: dict) -> dict[str, "_Limited"]:
+        """Per-role cloud models share the cloud backend's health + concurrency but send their own model name."""
+        out: dict[str, _Limited] = {}
+        s = self.settings.llm
+        base = self.backends.get("cloud")
+        if base is not None and isinstance(base.client, OpenAICompatClient):
             for role, name in models.items():
                 if name and name != "auto" and name != base.client.model:
                     client = OpenAICompatClient(base_url=s.cloud_url, model=name, api_key=s.cloud_api_key,
                                                 timeout_s=s.timeout_s)
-                    limited = _Limited(client, limits.get("cloud", 4))
+                    limited = _Limited(client, self._limits.get("cloud", 4))
                     limited._sem = base._sem  # one concurrency budget for the whole router
-                    self._role_cloud[role] = limited
-        self._health: dict[str, tuple[float, bool]] = {}
-        self._health_ttl = s.health_cache_s
+                    out[role] = limited
+        return out
+
+    def derive(self, roles: dict | None = None, cloud_models: dict | None = None) -> "LLMRouter":
+        """A variant of this router for one research run (a protocol profile): same backends, health and concurrency
+        budgets, different role->backend preferences and/or per-role cloud model names."""
+        import copy
+
+        r = copy.copy(self)
+        r.roles = {**self.roles, **(roles or {})}
+        if cloud_models is not None:
+            base = self.settings.llm.get("cloud_models")
+            merged = {**(base.as_dict() if hasattr(base, "as_dict") else {}), **cloud_models}
+            r._role_cloud = self._build_role_cloud(merged)
+        return r
 
     async def _is_healthy(self, name: str) -> bool:
         cached = self._health.get(name)

@@ -81,3 +81,17 @@ def test_answer_async_job(api, site):
             break
         time.sleep(0.5)
     assert st["state"] == "done" and st["kind"] == "answer" and st["result"]["mode"] == "quick"
+
+
+def test_plan_preview_then_run_the_edited_plan(api):
+    plan = httpx.post(api.base + "/v1/plan", json={"question": "Compare the Zorblax-7 telescope and its consortium",
+                                                   "depth": "standard"}, timeout=60).json()
+    assert plan["sub_questions"] and plan["effort"] == "standard" and "profile" in plan
+    edited = ["What is the mirror size of the Zorblax-7 telescope?", "Who leads the Zorblax consortium?"]
+    job = httpx.post(api.base + "/v1/research", json={
+        "question": "Compare the Zorblax-7 telescope and its consortium", "depth": "standard", "plan": edited,
+        "wait": True, "wait_seconds": 120}, timeout=150).json()
+    assert job["state"] == "done"
+    assert httpx.post(api.base + "/v1/plan", json={"question": "x y z", "profile": "nope"}, timeout=10).status_code == 400
+    ev = httpx.get(f"{api.base}/v1/jobs/{job['id'] if 'id' in job else job.get('job_id')}", timeout=10).json()
+    assert ev["state"] == "done"
