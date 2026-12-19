@@ -33,6 +33,7 @@ def deps_for(deps, profile: str | None):
 
 def plan_to_dict(effort: str, the_plan, budget_pages: int, profile: str | None = None) -> dict:
     return {"effort": effort, "profile": profile, "time_sensitive": the_plan.time_sensitive, "outline": the_plan.outline,
+            "degraded": the_plan.degraded,
             "sub_questions": [{"question": s.question, "queries": s.queries, "focus": s.focus}
                               for s in the_plan.sub_questions],
             "max_pages": budget_pages}

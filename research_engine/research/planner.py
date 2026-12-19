@@ -47,6 +47,7 @@ class Plan:
     sub_questions: list[SubQ]
     outline: list[str] = field(default_factory=list)
     time_sensitive: bool = False
+    degraded: bool = False  # the planner model failed; this is the one-step fallback plan
 
 
 def fallback_plan(question: str) -> Plan:
@@ -57,11 +58,19 @@ async def plan(question: str, effort: str, llm) -> Plan:
     n_sub = EFFORT[effort]["sub"]
     if n_sub == 0 or llm is None:
         return fallback_plan(question)
-    try:
-        data = await complete_json(llm, [ChatMessage("user", prompts.planner_prompt(question, n_sub))],
-                                   prompts.PLAN_SCHEMA, max_tokens=1800)
-    except Exception:
-        return fallback_plan(question)
+    data = None
+    for attempt in range(2):  # reasoning models can spend a small cap thinking and return nothing: retry with room
+        try:
+            data = await complete_json(llm, [ChatMessage("user", prompts.planner_prompt(question, n_sub))],
+                                       prompts.PLAN_SCHEMA, max_tokens=4000 if attempt else 3000)
+            if isinstance(data, dict) and data.get("sub_questions"):
+                break
+        except Exception:
+            data = None
+    if not (isinstance(data, dict) and data.get("sub_questions")):
+        fb = fallback_plan(question)
+        fb.degraded = True
+        return fb
     subs = []
     for item in (data.get("sub_questions") or [])[:n_sub] if isinstance(data, dict) else []:
         if not isinstance(item, dict) or not str(item.get("question", "")).strip():

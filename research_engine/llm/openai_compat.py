@@ -31,7 +31,7 @@ class OpenAICompatClient:
         except Exception:
             return False
 
-    async def complete(self, messages, *, max_tokens=1024, temperature=0.2, json_mode=False) -> str:
+    async def _once(self, messages, max_tokens, temperature, json_mode) -> tuple[str, str]:
         body = {"model": self.model, "max_tokens": max_tokens, "temperature": temperature,
                 "messages": [{"role": m.role, "content": m.content} for m in messages]}
         if json_mode:
@@ -44,7 +44,15 @@ class OpenAICompatClient:
         data = r.json()
         if "error" in data and not data.get("choices"):
             raise RuntimeError(str(data["error"])[:300])
-        return strip_thinking(data["choices"][0]["message"].get("content") or "")
+        choice = data["choices"][0]
+        return strip_thinking(choice["message"].get("content") or ""), str(choice.get("finish_reason") or "")
+
+    async def complete(self, messages, *, max_tokens=1024, temperature=0.2, json_mode=False) -> str:
+        text, finish = await self._once(messages, max_tokens, temperature, json_mode)
+        if not text.strip() and finish in ("length", "max_tokens", ""):
+            # A reasoning model spent the whole budget thinking and returned nothing: retry once with room to answer.
+            text, _ = await self._once(messages, min(8000, max(max_tokens * 4, 2500)), temperature, json_mode)
+        return text
 
     async def close(self) -> None:
         await self._http.aclose()

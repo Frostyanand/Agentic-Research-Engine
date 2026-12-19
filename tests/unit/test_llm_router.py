@@ -125,3 +125,22 @@ async def test_per_role_cloud_models():
     assert await (await r.get("planner")).complete([ChatMessage("user", "x")]) == "auto"
     assert route.call_count == 3
     await r.close()
+
+
+@respx.mock
+async def test_cloud_client_retries_when_reasoning_ate_the_token_budget():
+    seen = []
+
+    def reply(request):
+        import json as _j
+
+        seen.append(_j.loads(request.content)["max_tokens"])
+        if len(seen) == 1:
+            return httpx.Response(200, json={"choices": [{"message": {"content": ""}, "finish_reason": "length"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{\"ok\": true}"}, "finish_reason": "stop"}]})
+
+    respx.post("http://cloud.test/v1/chat/completions").mock(side_effect=reply)
+    c = OpenAICompatClient(base_url="http://cloud.test", model="m")
+    out = await c.complete([ChatMessage("user", "x")], max_tokens=500)
+    assert out == '{"ok": true}' and seen == [500, 2500]
+    await c.close()
