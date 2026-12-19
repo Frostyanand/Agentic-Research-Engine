@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Skills: planner and writer read `registry/skills/<name>/SKILL.md` (default `deep-research`, `RESEARCH_SKILLS` to change or disable). Guidance only; hard rules stay in code.
+
 ## v0.3.0 — 2026-12-19
 - Research protocol profiles `cloud` / `hybrid` / `local` (strong planner and writer, cheap or local page readers); `docs/RESEARCH_PROTOCOL.md`.
 - Plan preview and editing: `POST /v1/plan`, `POST /v1/plan/revise` (strong planner applies the user's change request), `plan=[...]` on `/v1/research`.

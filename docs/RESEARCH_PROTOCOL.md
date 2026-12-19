@@ -42,3 +42,12 @@ Profiles (`profile` on `/v1/research`, default `[protocol] default_profile`):
 
 - Check the web whenever a fact might have changed since training (versions, prices, office holders, news, "latest"); skip it for timeless facts, reasoning, maths and code.
 - Quick: one cited answer inline. Deep: show the plan, let the user approve or edit, then run in the background and post the report when done. The master's own context only ever holds the plan and the finished report.
+
+## Skills (guidance files shared with the Jarvis master)
+
+The planner and the writer can read **skills**: markdown files `registry/skills/<name>/SKILL.md` in the Jarvis fabric (frontmatter + body, `runs_on: [cloud]`). The deep-research skill carries the protocol described above in a form that can be edited without touching code: how to split a question, what counts as a strong source, how to cite, how to state uncertainty.
+
+- Loaded by `research_engine/skills.py`, appended to the planner prompt (before the output-format instruction) and the writer system prompt.
+- `RESEARCH_SKILLS` (comma list, empty disables) selects the skills; default is `deep-research`. `JARVIS_REGISTRY` points at the registry folder; otherwise the nearest parent folder with `registry/skills` is used.
+- A skill only adds guidance. Budgets, citation checks and the re-verification pass stay in code, so a missing or ignored skill cannot break a run. Skills whose `runs_on` does not include `cloud` are never loaded here.
+

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 from ..safety import UNTRUSTED_RULE
+from ..skills import skills_text, with_skills
 
 
 def today() -> str:
@@ -25,8 +26,8 @@ CITE_RULES = (
 
 
 def writer_system() -> str:
-    return (f"You are a meticulous research assistant. Today's date is {today()}. Answer using ONLY the numbered "
-            f"sources provided. {UNTRUSTED_RULE} {CITE_RULES}")
+    return with_skills(f"You are a meticulous research assistant. Today's date is {today()}. Answer using ONLY the numbered "
+                       f"sources provided. {UNTRUSTED_RULE} {CITE_RULES}")
 
 
 def writer_user(question: str, sources_block: str, notes: str = "", style: str = "answer", outline: list[str] | None = None) -> str:
@@ -52,6 +53,8 @@ PLAN_SCHEMA = ('{"sub_questions": [{"question": str, "queries": [str, str], "foc
 
 
 def planner_prompt(question: str, n_sub: int) -> str:
+    guide = skills_text()
+    guide_block = f"Protocol guidance (follow it where it applies):\n{guide}\n\n" if guide else ""
     return (f"Today's date is {today()}. You plan web research for the question below.\n"
             f"Break it into at most {n_sub} distinct, non-overlapping sub-questions that together fully answer it. "
             "Cover different perspectives (facts and definitions, current state and latest developments, comparisons and "
@@ -59,6 +62,7 @@ def planner_prompt(question: str, n_sub: int) -> str:
             "search queries (3-7 keywords each, not sentences; include the current year for anything time-sensitive) and a "
             "focus. Also give a short report outline (3-6 section titles) and whether the question depends on recent "
             f"information. Keep every string short (sub-questions under 25 words, queries 3-7 keywords).\n"
+            f"{guide_block}"
             f"Return ONLY JSON: {PLAN_SCHEMA}\n\nQuestion: {question}")
 
 
