@@ -62,6 +62,15 @@ def planner_prompt(question: str, n_sub: int) -> str:
             f"Return ONLY JSON: {PLAN_SCHEMA}\n\nQuestion: {question}")
 
 
+def revise_plan_prompt(question: str, plan_text: str, instruction: str, n_sub: int) -> str:
+    return (f"Today's date is {today()}. A research plan was drafted for the question below and the user asked for a "
+            "change. Apply EXACTLY the requested changes (add, remove, merge, split or reword sub-questions) and keep "
+            f"everything else as it is. At most {n_sub} sub-questions. Each needs 2-3 concise search queries "
+            "(3-7 keywords) and a focus. Update the outline to match.\n"
+            f"Return ONLY JSON: {PLAN_SCHEMA}\n\nQuestion: {question}\n\nCurrent plan:\n{plan_text}\n\n"
+            f"User's change request: {instruction}")
+
+
 NOTES_SCHEMA = ('{"notes": [{"claim": str, "sources": [int]}], "answered": bool, "missing": [str], '
                 '"followup_queries": [str]}')
 

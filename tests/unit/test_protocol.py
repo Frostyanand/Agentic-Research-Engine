@@ -74,3 +74,23 @@ async def test_reverify_confirms_or_removes(monkeypatch):
     assert "Beta ships in 2027 [1]." in out.answer and "Gamma" not in out.answer and MARK not in out.answer
     assert out.sources[0].url == "https://new.example/b"
     assert out.citation_report["reverified"] == {"checked": 2, "confirmed": 1, "removed": 1}
+
+
+async def test_revise_plan_applies_the_users_instruction():
+    import json
+    from types import SimpleNamespace
+
+    from research_engine.research.orchestrator import revise_plan
+    from tests.fakes import FakeLLM, FakeRouter
+
+    new = {"sub_questions": [{"question": "What are the rate limits and free tiers of A and B?", "queries": ["a b rate limits"], "focus": "web"},
+                             {"question": "How do A and B compare on result quality?", "queries": ["a b quality"], "focus": "web"}],
+           "outline": ["Limits", "Quality"], "time_sensitive": True}
+    llm = FakeLLM([(r"User's change request: drop privacy", json.dumps(new))])
+    deps = SimpleNamespace(settings=load_settings(), llm=FakeRouter(llm))
+    current = {"effort": "deep", "sub_questions": [{"question": "Pricing of A and B?"}, {"question": "Privacy of A and B?"}]}
+    out = await revise_plan("A vs B", current, "drop privacy and add rate limits", deps=deps)
+    qs = [s["question"] for s in out["sub_questions"]]
+    assert qs == [new["sub_questions"][0]["question"], new["sub_questions"][1]["question"]]
+    assert "Privacy of A and B?" in llm.prompts[0][0].content  # the model saw the current plan
+    assert out["outline"] == ["Limits", "Quality"]

@@ -74,6 +74,32 @@ async def make_plan(question: str, *, deps, depth: str = "auto", focus: str = "w
     return plan_to_dict(effort, the_plan, pages, profile or deps.settings.protocol.default_profile)
 
 
+async def revise_plan(question: str, plan: dict | list, instruction: str, *, deps, profile: str | None = None) -> dict:
+    """Apply the user's natural-language change request to a plan with the strong planner (the master only relays
+    the user's words, so a small master model never has to rewrite the list itself)."""
+    deps = deps_for(deps, profile)
+    current = plan_from_dict(plan, question)
+    effort = plan.get("effort", "deep") if isinstance(plan, dict) else "deep"
+    n_sub = max(EFFORT.get(effort, EFFORT["deep"])["sub"], len(current.sub_questions) + 2)
+    text = "\n".join(f"{i + 1}. {s.question}  [queries: {'; '.join(s.queries)}]" for i, s in enumerate(current.sub_questions))
+    planner = await deps.llm.get("planner")
+    data = None
+    for attempt in range(2):
+        try:
+            data = await complete_json(planner, [ChatMessage("user", prompts.revise_plan_prompt(
+                question, text, instruction, n_sub))], prompts.PLAN_SCHEMA, max_tokens=4000 if attempt else 3000)
+            if isinstance(data, dict) and data.get("sub_questions"):
+                break
+        except Exception:
+            data = None
+    if not (isinstance(data, dict) and data.get("sub_questions")):
+        raise LLMUnavailable("the planner could not apply that change")
+    revised = plan_from_dict({"sub_questions": data["sub_questions"], "outline": data.get("outline") or current.outline,
+                              "time_sensitive": current.time_sensitive}, question)
+    pages = plan.get("max_pages") if isinstance(plan, dict) else None
+    return plan_to_dict(effort, revised, pages or EFFORT[effort]["pages"], profile or deps.settings.protocol.default_profile)
+
+
 def _report_tokens(deps, writer) -> int:
     """Cloud writers (incl. reasoning models that think before answering) get a roomy cap; local ones stay under ctx."""
     if str(getattr(writer, "name", "")).startswith("cloud"):

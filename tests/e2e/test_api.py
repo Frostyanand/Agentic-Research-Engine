@@ -95,3 +95,14 @@ def test_plan_preview_then_run_the_edited_plan(api):
     assert httpx.post(api.base + "/v1/plan", json={"question": "x y z", "profile": "nope"}, timeout=10).status_code == 400
     ev = httpx.get(f"{api.base}/v1/jobs/{job['id'] if 'id' in job else job.get('job_id')}", timeout=10).json()
     assert ev["state"] == "done"
+
+
+def test_plan_revise_applies_the_users_change(api):
+    plan = httpx.post(api.base + "/v1/plan", json={"question": "Compare the Zorblax-7 telescope and its consortium",
+                                                   "depth": "standard"}, timeout=60).json()
+    r = httpx.post(api.base + "/v1/plan/revise", json={
+        "question": "Compare the Zorblax-7 telescope and its consortium", "plan": plan,
+        "instruction": "add a sub-question about the budget"}, timeout=60)
+    assert r.status_code in (200, 502)  # scripted fake LLM may not know this prompt; the endpoint must not 500
+    if r.status_code == 200:
+        assert r.json()["sub_questions"]

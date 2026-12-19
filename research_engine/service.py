@@ -21,7 +21,7 @@ from .deps import Deps
 from .core_activity import CoreActivityLease
 from .jobs import JobManager
 from .llm.router import LLMUnavailable
-from .research.orchestrator import deep_research, make_plan
+from .research.orchestrator import deep_research, make_plan, revise_plan
 from .research.quick import build_context, quick_answer
 
 log = logging.getLogger("research_engine")
@@ -83,6 +83,13 @@ class ResearchReq(BaseModel):
     profile: str | None = None            # protocol profile: cloud | hybrid | local (default from config)
     plan: list | dict | None = None       # an approved/edited plan from /v1/plan: run exactly this
     reverify: bool | None = None          # re-check claims that failed verification (default from config)
+
+
+class PlanReviseReq(BaseModel):
+    question: str = Field(min_length=2, max_length=4000)
+    plan: dict | list
+    instruction: str = Field(min_length=2, max_length=2000)
+    profile: str | None = None
 
 
 class PlanReq(BaseModel):
@@ -232,6 +239,14 @@ def create_app(deps: Deps | None = None) -> FastAPI:
                                    profile=req.profile)
         except ValueError as exc:
             raise HTTPException(400, detail=str(exc)) from exc
+
+    @app.post("/v1/plan/revise")
+    async def plan_revise(req: PlanReviseReq):
+        """Apply the user's change request ("drop privacy, add rate limits") to a drafted plan."""
+        try:
+            return await revise_plan(req.question, req.plan, req.instruction, deps=D(), profile=req.profile)
+        except (LLMUnavailable, ValueError) as exc:
+            raise HTTPException(502, detail=str(exc)) from exc
 
     @app.post("/v1/research")
     async def research(req: ResearchReq):
