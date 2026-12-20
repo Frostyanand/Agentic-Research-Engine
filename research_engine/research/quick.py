@@ -21,7 +21,8 @@ from .export import stamp_answer, stamp_context
 from .writer import number_sources, write_answer
 
 TIME_CUE = re.compile(r"\b(latest|newest|current(ly)?|today|now|recent(ly)?|this (week|month|year)|upcoming|"
-                      r"20[2-3]\d|price|prices|news|release[sd]?|version|score|standings|ceo|president|weather)\b", re.I)
+                      r"20[2-3]\d|price|prices|news|release[sd]?|version|score|standings|ceo|president|weather|"
+                      r"status|update[sd]?|bill|act|amendment|law|budget|election)\b", re.I)
 
 
 def is_time_sensitive(question: str) -> bool:
