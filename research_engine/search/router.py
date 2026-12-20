@@ -208,7 +208,8 @@ class SearchRouter:
         return lists, errors, used
 
     async def search(self, query: str, *, max_results: int | None = None, focus: str = "web",
-                     time_range: str | None = None, providers: list[str] | None = None) -> SearchResponse:
+                     time_range: str | None = None, providers: list[str] | None = None,
+                     _relaxed: bool = False) -> SearchResponse:
         max_results = max_results or self.settings.search.max_results
         names = [n for n in (providers or self.provider_names(focus)) if n in self.providers]
         key = search_key(query, focus, time_range, max_results, names)
@@ -219,13 +220,9 @@ class SearchRouter:
         lists, errors, used = await self._hedged(names, query, max_results, time_range, focus)
         hits = rrf_merge(lists)[: max_results * 2]
         relaxed = relax_query(query)
-        if not hits and relaxed and relaxed != query and not getattr(self, "_relaxing", False):
-            self._relaxing = True
-            try:
-                retry = await self.search(relaxed, max_results=max_results, focus=focus, time_range=time_range,
-                                          providers=providers)
-            finally:
-                self._relaxing = False
+        if not hits and relaxed and relaxed != query and not _relaxed:
+            retry = await self.search(relaxed, max_results=max_results, focus=focus, time_range=time_range,
+                                      providers=providers, _relaxed=True)
             hits = retry.hits
             for k, v in retry.errors.items():
                 errors.setdefault(k, v)

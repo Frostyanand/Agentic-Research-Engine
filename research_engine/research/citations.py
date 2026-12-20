@@ -116,7 +116,7 @@ async def verify_citations(text: str, sources: list[Source], chunks: list[Chunk]
     cos_ok: dict[int, bool] = {}
     if embedder is not None:
         texts = [CITE.sub("", c) for c, _ in cited]
-        ev_texts = [evidence.get(ns[0], "")[:2000] for _, ns in cited]
+        ev_texts = ["\n".join(evidence.get(n, "") for n in ns if n in evidence)[:2000] for _, ns in cited]
         cv, ev = embedder.embed(texts), embedder.embed(ev_texts)
         if cv is not None and ev is not None:
             for i in range(len(cited)):
@@ -124,7 +124,10 @@ async def verify_citations(text: str, sources: list[Source], chunks: list[Chunk]
     for i, (claim, ns) in enumerate(cited):
         valid = [n for n in ns if n in evidence]
         best = max((_support(claim, evidence[n]) for n in valid), default=0.0)
-        if best >= strong_recall or cos_ok.get(i):
+        # Never let embedding cosine override a strict number/date mismatch (where _support returns 0.0)
+        claim_nums = set(re.findall(r"\b\d+(?:[.,]\d+)?%?\b", CITE.sub("", claim)))
+        has_num_ok = not claim_nums or any(all(num in evidence[n] for num in claim_nums) for n in valid)
+        if best >= strong_recall or (cos_ok.get(i) and has_num_ok):
             report["supported"] += 1
         else:
             doubtful.append((i, claim, valid))
