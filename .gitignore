@@ -6,9 +6,13 @@
 workspace/
 logs/
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.cache/
+.tmp/
 *.egg-info/
+.coverage
 keys.toml
 *.keys.toml
