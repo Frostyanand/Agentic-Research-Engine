@@ -11,6 +11,7 @@ from ..llm.client import ChatMessage, complete_json
 from ..models import Answer, Source
 from . import prompts
 from .citations import CITE, _support, split_claims
+from .export import stamp_answer
 from .quick import gather_evidence, rank, search_many
 
 MARK = "*(unverified)*"
@@ -52,7 +53,8 @@ def _source_for(chunk) -> Source:
                   fetched_at=chunk.fetched_at or datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
 
-async def reverify_claims(answer: Answer, *, deps, budget=None, cancel=None) -> Answer:
+async def reverify_claims(answer: Answer, *, deps, budget=None, cancel=None,
+                          focus: str = "web", time_sensitive: bool = False) -> Answer:
     flagged = find_flagged(answer.answer)[:MAX_CLAIMS]
     if not flagged:
         return answer
@@ -91,7 +93,14 @@ async def reverify_claims(answer: Answer, *, deps, budget=None, cancel=None) -> 
             removed += 1
     rep = dict(answer.citation_report)
     rep["reverified"] = {"checked": len(flagged), "confirmed": confirmed, "removed": removed}
+    rep["claims"] = max(0, rep.get("claims", 0) - removed)
     rep["supported"] = rep.get("supported", 0) + confirmed
     rep["unsupported"] = max(0, rep.get("unsupported", 0) - confirmed - removed)
-    rep["support_rate"] = round(rep["supported"] / max(1, rep.get("claims", 0)), 3)
-    return answer.model_copy(update={"answer": text, "sources": sources, "citation_report": rep})
+    rep["support_rate"] = round(rep["supported"] / max(1, rep["claims"]), 3)
+    warnings = list(answer.warnings)
+    if rep["supported"] > 0 and "no_citations" in warnings:
+        warnings.remove("no_citations")
+    elif rep["supported"] == 0 and rep["claims"] == 0 and "no_citations" not in warnings:
+        warnings.append("no_citations")
+    updated = answer.model_copy(update={"answer": text, "sources": sources, "citation_report": rep, "warnings": warnings})
+    return stamp_answer(updated, focus=focus, time_sensitive=time_sensitive)

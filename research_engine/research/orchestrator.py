@@ -224,7 +224,8 @@ async def deep_research(question: str, *, deps, depth: str = "auto", focus: str 
         from .reverify import reverify_claims
 
         try:
-            answer = await reverify_claims(answer, deps=deps, budget=budget, cancel=cancel)
+            answer = await reverify_claims(answer, deps=deps, budget=budget, cancel=cancel,
+                                           focus=focus, time_sensitive=the_plan.time_sensitive)
         except Exception as exc:  # never lose a finished report to the extra pass
             answer.warnings.append(f"reverify_failed: {type(exc).__name__}")
     emit("done", "research complete", {"sources": len(answer.sources)})
