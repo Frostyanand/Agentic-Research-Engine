@@ -133,16 +133,20 @@ def rank(deps, query: str, chunks: list[Chunk], top_k: int, freshness: bool | No
 
 
 async def build_context(question: str, *, deps, focus: str = "web", time_range: str | None = None,
-                        max_sources: int = 8, max_chunks: int = 12, render: str | None = None) -> ContextPack:
+                        max_sources: int = 8, max_chunks: int = 12, render: str | None = None,
+                        emit=None) -> ContextPack:
     started = time.monotonic()
     queries = query_variants(question)
+    _say(emit, "search", "Searching the web")
     t = time.monotonic()
     hits, errors, _ = await search_many(deps, queries, focus=focus, time_range=time_range)
     search_s = time.monotonic() - t
+    _say(emit, "fetch", f"Reading the best of {len(hits)} results")
     t = time.monotonic()
     chunks, results = await gather_evidence(deps, question, hits, max_sources=max_sources, render=render,
                                             freshness=is_time_sensitive(question))
     fetch_s = time.monotonic() - t
+    _say(emit, "rank", "Picking the evidence")
     t = time.monotonic()
     top = await asyncio.to_thread(rank, deps, question, chunks, max_chunks)
     rank_s = time.monotonic() - t
@@ -154,6 +158,15 @@ async def build_context(question: str, *, deps, focus: str = "web", time_range: 
              "fetch_errors": {r.url: r.error for r in results if not r.ok}}
     pack = ContextPack(question=question, queries=queries, chunks=top, sources=sources, stats=stats, errors=errors)
     return stamp_context(pack, focus=focus, time_sensitive=is_time_sensitive(question))
+
+
+def _say(emit, kind: str, message: str) -> None:
+    """Progress event for the caller's status line (job events); never raises."""
+    if emit is not None:
+        try:
+            emit(kind, message)
+        except Exception:
+            pass
 
 
 async def standalone_question(question: str, messages: list[dict] | None, llm) -> str:
@@ -170,7 +183,9 @@ async def standalone_question(question: str, messages: list[dict] | None, llm) -
 
 
 async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str, stats: dict,
-                   warnings: list[str] | None = None, focus: str = "web", time_sensitive: bool | None = None) -> Answer:
+                   warnings: list[str] | None = None, focus: str = "web", time_sensitive: bool | None = None,
+                   emit=None) -> Answer:
+    _say(emit, "verify", "Checking the citations")
     text, sources = renumber(text, sources)
     try:
         verifier = await deps.llm.get("verifier")
@@ -192,11 +207,13 @@ async def finalize(question: str, text: str, sources, chunks, deps, *, mode: str
 
 
 async def quick_answer(question: str, *, deps, messages: list[dict] | None = None, focus: str = "web",
-                       time_range: str | None = None, max_sources: int = 8) -> Answer:
+                       time_range: str | None = None, max_sources: int = 8, emit=None) -> Answer:
     started = time.monotonic()
     writer = await deps.llm.get("writer")  # raises LLMUnavailable early, before spending on search
     q = await standalone_question(question, messages, writer)
-    pack = await build_context(q, deps=deps, focus=focus, time_range=time_range, max_sources=max_sources, max_chunks=12)
+    pack = await build_context(q, deps=deps, focus=focus, time_range=time_range, max_sources=max_sources, max_chunks=12,
+                              emit=emit)
+    _say(emit, "write", "Writing the answer")
     t0 = time.monotonic()
     text, sources = await write_answer(q, pack.chunks, writer, max_evidence_tokens=_evidence_budget(deps))
     chunks = pack.chunks
@@ -211,7 +228,7 @@ async def quick_answer(question: str, *, deps, messages: list[dict] | None = Non
                  followup_round=bool(followup),
                  elapsed_s=round(time.monotonic() - started, 2), llm=writer.name,
                  rewritten_question=q if q != question else None)
-    return await finalize(question, text, sources, chunks, deps, mode="quick", stats=stats, focus=focus)
+    return await finalize(question, text, sources, chunks, deps, mode="quick", stats=stats, focus=focus, emit=emit)
 
 
 NOT_FOUND = re.compile(r"(could not|couldn't|cannot|can't|unable to) (find|determine|confirm|identify)|"

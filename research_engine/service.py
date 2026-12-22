@@ -109,6 +109,18 @@ async def _refresh_llm_status(d: Deps, state: dict) -> None:
         await asyncio.sleep(60)
 
 
+def _warm_models(d: Deps) -> None:
+    """Load the CPU ranking models and run one tiny pass so the first real question does not pay for it."""
+    try:
+        if d.embedder is not None and d.embedder.available:
+            d.embedder.embed(["warm up"])
+            d.embedder.embed_query("warm up")
+        if d.reranker is not None and d.reranker.available:
+            d.reranker.score("warm up", ["warm up"])
+    except Exception:
+        pass
+
+
 def create_app(deps: Deps | None = None) -> FastAPI:
     state: dict = {}
 
@@ -121,8 +133,11 @@ def create_app(deps: Deps | None = None) -> FastAPI:
         state["jobs"] = JobManager(d.cache, d.settings.service.max_concurrent_jobs, activity=activity)
         state["llm_status"] = {}
         refresher = asyncio.create_task(_refresh_llm_status(d, state))
+        warmer = asyncio.create_task(asyncio.to_thread(_warm_models, d)) if deps is None else None
         yield
         refresher.cancel()
+        if warmer is not None:
+            warmer.cancel()
         await state["jobs"].shutdown()
         await activity.close()
         if deps is None:
@@ -219,7 +234,7 @@ def create_app(deps: Deps | None = None) -> FastAPI:
             def factory(emit, cancel):
                 emit("search", "quick answer")
                 return quick_answer(req.question, deps=D(), messages=req.messages, focus=req.focus,
-                                    time_range=req.time_range, max_sources=req.max_sources)
+                                    time_range=req.time_range, max_sources=req.max_sources, emit=emit)
 
             job_id = state["jobs"].start("answer", req.model_dump(), factory, priority=True)
             return {"job_id": job_id, "state": state["jobs"].get(job_id).state}
