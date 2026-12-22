@@ -28,6 +28,7 @@ TIME_CUE = re.compile(r"\b(latest|newest|current(ly)?|today|now|recent(ly)?|this
 # Quick lookups rank fewer chunks than deep research (BM25 top-N get embedded, the best candidates get reranked): the
 # embed + rerank passes were the single slowest stage (5-10 s on a busy CPU) for little gain on a one-fact question.
 QUICK_PREFILTER = 56
+QUICK_WRITE_TIMEOUT_S = 90.0  # a quick answer that has not been written after this long is a hung provider
 QUICK_CANDIDATES = 24
 
 _ANAPHORA = re.compile(r"\b(it|its|they|them|their|he|him|his|she|her|that|this|those|these|there|then|also|too|same|former|latter|"
@@ -234,7 +235,12 @@ async def quick_answer(question: str, *, deps, messages: list[dict] | None = Non
                               emit=emit)
     _say(emit, "write", "Writing the answer")
     t0 = time.monotonic()
-    text, sources = await write_answer(q, pack.chunks, writer, max_evidence_tokens=_evidence_budget(deps))
+    try:
+        text, sources = await asyncio.wait_for(
+            write_answer(q, pack.chunks, writer, max_evidence_tokens=_evidence_budget(deps)), QUICK_WRITE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        # A hung provider must not hold a quick lookup for minutes: fail fast with a readable reason.
+        raise LLMUnavailable(f"the writer model did not answer within {QUICK_WRITE_TIMEOUT_S:.0f} s") from None
     chunks = pack.chunks
     followup = None
     if NOT_FOUND.search(text):  # one targeted follow-up round for multi-hop / missing pieces
