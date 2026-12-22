@@ -25,6 +25,24 @@ TIME_CUE = re.compile(r"\b(latest|newest|current(ly)?|today|now|recent(ly)?|this
                       r"status|update[sd]?|bill|act|amendment|law|budget|election)\b", re.I)
 
 
+# Quick lookups rank fewer chunks than deep research (BM25 top-N get embedded, the best candidates get reranked): the
+# embed + rerank passes were the single slowest stage (5-10 s on a busy CPU) for little gain on a one-fact question.
+QUICK_PREFILTER = 56
+QUICK_CANDIDATES = 24
+
+_ANAPHORA = re.compile(r"\b(it|its|they|them|their|he|him|his|she|her|that|this|those|these|there|then|also|too|same|former|latter|"
+                       r"above|previous|earlier|more|another|other one)\b", re.I)
+
+
+def needs_rewrite(question: str, messages: list[dict] | None) -> bool:
+    """Only a follow-up that leans on earlier turns needs rewriting into a standalone query (one LLM call, ~5 s)."""
+    q = question.strip()
+    prior = [m for m in (messages or []) if str(m.get("content", "")).strip() != q]
+    if not prior:
+        return False  # nothing earlier to lean on
+    return len(q.split()) < 4 or bool(_ANAPHORA.search(q))
+
+
 def is_time_sensitive(question: str) -> bool:
     return bool(TIME_CUE.search(question))
 
@@ -125,11 +143,12 @@ async def gather_evidence(deps, question: str, hits: list[SearchHit], *, max_sou
     return chunks, results
 
 
-def rank(deps, query: str, chunks: list[Chunk], top_k: int, freshness: bool | None = None) -> list[Chunk]:
+def rank(deps, query: str, chunks: list[Chunk], top_k: int, freshness: bool | None = None, *, quick: bool = False) -> list[Chunk]:
     s = deps.settings.rank
     fresh = is_time_sensitive(query) if freshness is None else freshness
+    extra = {"prefilter": QUICK_PREFILTER, "candidates": QUICK_CANDIDATES} if quick else {}  # CPU embedding/rerank dominated quick lookups
     return rank_chunks(query, chunks, top_k=top_k, max_per_domain=s.max_per_domain, mmr_lambda=s.mmr_lambda,
-                       embedder=deps.embedder, reranker=deps.reranker, freshness=fresh)
+                       embedder=deps.embedder, reranker=deps.reranker, freshness=fresh, **extra)
 
 
 async def build_context(question: str, *, deps, focus: str = "web", time_range: str | None = None,
@@ -148,7 +167,7 @@ async def build_context(question: str, *, deps, focus: str = "web", time_range: 
     fetch_s = time.monotonic() - t
     _say(emit, "rank", "Picking the evidence")
     t = time.monotonic()
-    top = await asyncio.to_thread(rank, deps, question, chunks, max_chunks)
+    top = await asyncio.to_thread(lambda: rank(deps, question, chunks, max_chunks, quick=True))
     rank_s = time.monotonic() - t
     sources, _ = number_sources(top)
     stats = {"queries": len(queries), "hits": len(hits), "pages_fetched": len(results),
@@ -170,7 +189,7 @@ def _say(emit, kind: str, message: str) -> None:
 
 
 async def standalone_question(question: str, messages: list[dict] | None, llm) -> str:
-    if not messages:
+    if not needs_rewrite(question, messages):
         return question
     history = "\n".join(f"{m.get('role', 'user')}: {str(m.get('content', ''))[:600]}" for m in messages[-8:])
     try:
