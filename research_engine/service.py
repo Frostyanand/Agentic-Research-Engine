@@ -23,6 +23,7 @@ from .jobs import JobManager
 from .llm.router import LLMUnavailable
 from .research.orchestrator import deep_research, make_plan, revise_plan
 from .research.quick import build_context, quick_answer
+from .local_only import LocalOnly
 
 log = logging.getLogger("research_engine")
 Focus = Literal["web", "news", "academic", "code", "discussion", "wiki"]
@@ -164,6 +165,7 @@ def create_app(deps: Deps | None = None) -> FastAPI:
                 await asyncio.shield(act.job_finished())
 
     app.add_middleware(HoldCoreLease)
+    app.add_middleware(LocalOnly)  # outermost: refused requests reach nothing
 
     def D() -> Deps:
         return state["deps"]
