@@ -91,6 +91,7 @@ verifier = "auto"
 
 [llm.roles]
 # Which backend each role prefers in auto mode. "cloud" = cloud first, then local; "local" = local first.
+# While a remote model is Jarvis's master (Core says so), "cloud" roles use it first, then the cloud router.
 # All cloud-first by default: the local GPU model is shared with the master agent (one 9B fits in 6 GB), so research
 # should not queue in front of the master's chat while the cloud-router is available. Local is the fallback.
 planner = "cloud"
