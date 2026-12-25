@@ -7,6 +7,7 @@ import time
 
 from ..config import Settings
 from .ollama_core import CoreOllamaClient
+from .master import Master, RemoteMasterClient
 from .openai_compat import OpenAICompatClient
 
 
@@ -80,13 +81,21 @@ class LLMRouter:
                                           models_dir=s.get("local_models_dir", "")),
                 "cloud": OpenAICompatClient(base_url=s.cloud_url, model=s.cloud_model, api_key=s.cloud_api_key,
                                             timeout_s=s.timeout_s),
+                "remote": RemoteMasterClient(Master(s.core_url, "research-engine")),
             }
-        limits = {"local": s.local_concurrency, "cloud": s.cloud_concurrency}
+        limits = {"local": s.local_concurrency, "cloud": s.cloud_concurrency, "remote": 2}  # it has one lane for modules; a second waits
         self.backends = {k: _Limited(v, limits.get(k, 2)) for k, v in backends.items()}
         self._limits = limits
         models = s.get("cloud_models")
         self._role_cloud: dict[str, _Limited] = self._build_role_cloud(
             models.as_dict() if hasattr(models, "as_dict") else dict(models or {}))
+        base = self.backends.get("remote")
+        self._role_remote: dict[str, _Limited] = {}
+        if base is not None and isinstance(base.client, RemoteMasterClient):
+            for role in ("planner", "writer", "worker", "verifier"):
+                limited = _Limited(base.client.for_role(role), limits["remote"])
+                limited._sem = base._sem
+                self._role_remote[role] = limited
         self._health: dict[str, tuple[float, bool]] = {}
         self._health_ttl = s.health_cache_s
 
@@ -119,6 +128,8 @@ class LLMRouter:
         return r
 
     async def _is_healthy(self, name: str) -> bool:
+        if name == "remote":  # it keeps its own short memory; a minute-old answer could send pages to a machine that is gone
+            return await self.backends[name].healthy()
         cached = self._health.get(name)
         if cached and time.monotonic() - cached[0] < self._health_ttl:
             return cached[1]
@@ -135,11 +146,15 @@ class LLMRouter:
         if self.mode in ("local", "cloud"):
             return [self.mode]
         first = self.roles.get(role, "local")
-        return [first, "cloud" if first == "local" else "local"]
+        if first == "local":  # asked for, by a local or hybrid profile
+            return ["local", "cloud"]
+        return ["remote", "cloud", "local"]
 
     def client_for(self, backend: str, role: str):
         if backend == "cloud" and role in self._role_cloud:
             return self._role_cloud[role]
+        if backend == "remote" and role in self._role_remote:
+            return self._role_remote[role]
         return self.backends[backend]
 
     async def get(self, role: str):
@@ -156,7 +171,7 @@ class LLMRouter:
 
     @property
     def calls(self) -> int:
-        return sum(b.calls for b in self.backends.values()) + sum(b.calls for b in self._role_cloud.values())
+        return sum(b.calls for b in [*self.backends.values(), *self._role_cloud.values(), *self._role_remote.values()])
 
     async def close(self) -> None:
         for b in list(self.backends.values()) + list(self._role_cloud.values()):
